@@ -1,0 +1,7 @@
+name: core
+description: Code shared by the Android app and the PC receiver. No Flutter imports.
+publish_to: none
+environment:
+  sdk: ^3.7.2
+dev_dependencies:
+  test: ^1.25.0
