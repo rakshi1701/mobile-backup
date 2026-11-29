@@ -12,6 +12,12 @@ All seven proposed changes were accepted on 24 Nov 2026, along with the gaps fou
 - [ ] Spike 1: read media, with all-files access and via MediaStore; pick a folder via the SAF tree picker. Check that photo GPS survives (`ACCESS_MEDIA_LOCATION`, original bytes).
 - [ ] Spike 2: in Kotlin, copy a large video to USB over OTG while hashing it. Measure MB/s. Check the app can reopen the drive after eject and replug.
 - **Done when:** both spikes work on your own phone and the copy speed is acceptable.
+- **Results, 29 Nov 2026** (vivo I2508, Android 16 / API 36):
+  - Permissions: all-files access and all media permissions, including `ACCESS_MEDIA_LOCATION`, granted. Photos: "Allow all" chosen.
+  - Scan: MediaStore 3,629 images (6.9 GB), 343 videos (48.9 GB), 7,258 audio (8.1 GB). Path walk 15,015 files, 66.4 GB, **0 unreadable**.
+  - GPS: pass. Path, MediaStore and original reads all keep GPS with identical SHA-256.
+  - Not yet run: SAF picker, USB copy, verify after replug.
+  - Largest video is 9.0 GB, so the USB drive must be exFAT, not FAT32. A full backup needs about 70 GB free.
 
 ## Sprint 1: Scan
 - [ ] Permissions: `MANAGE_EXTERNAL_STORAGE` plus `ACCESS_MEDIA_LOCATION`, with a permission-denied screen. This does not open other apps' `Android/data`.

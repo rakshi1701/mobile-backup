@@ -49,6 +49,9 @@ class _SpikePageState extends State<SpikePage> {
     } on PlatformException catch (e) {
       text = 'FAILED: ${e.message}';
     }
+    // Also goes to logcat (tag "flutter"), so results can be read with adb.
+    // ignore: avoid_print
+    print('SPIKE [${_actions[method]}]\n$text');
     if (!mounted) return;
     setState(() {
       _busy = false;
