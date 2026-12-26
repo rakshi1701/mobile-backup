@@ -6,118 +6,283 @@ const String kDesktopBackupHtml = r'''<!DOCTYPE html>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Phone Backup (USB)</title>
+<script>
+  try {
+    const saved = localStorage.getItem('pb-theme');
+    if (saved === 'light' || saved === 'dark') {
+      document.documentElement.setAttribute('data-theme', saved);
+    }
+  } catch (_) {}
+</script>
 <style>
-  :root {
-    --bg: #f4f6fa;
-    --card: #ffffff;
-    --text: #141c27;
-    --muted: #596579;
-    --border: #dde3ec;
-    --accent: #0f766e;
-    --accent-hover: #0d625b;
-    --accent-soft: #e6f6f4;
+  :root,
+  :root[data-theme="light"] {
+    color-scheme: light;
+    --bg: #f4f7fb;
+    --bg-glow-1: rgba(13, 148, 136, 0.09);
+    --bg-glow-2: rgba(2, 132, 199, 0.08);
+    --card: rgba(255, 255, 255, 0.96);
+    --card-highlight: rgba(255, 255, 255, 0.8);
+    --text: #0f172a;
+    --muted: #556276;
+    --border: #dfe6ef;
+    --border-strong: #c8d3e1;
+    --accent: #0d9488;
+    --accent-2: #0284c7;
+    --accent-hover: #0f766e;
+    --accent-soft: #e6f7f5;
+    --accent-ring: rgba(13, 148, 136, 0.22);
     --accent-text: #ffffff;
-    --ok-bg: #ecfdf3;
-    --ok-border: #86efac;
-    --ok-text: #14532d;
+    --accent-grad: linear-gradient(135deg, #0d9488 0%, #0284c7 100%);
+    --ok-bg: #ecfdf5;
+    --ok-border: #6ee7b7;
+    --ok-text: #065f46;
     --fail-bg: #fef2f2;
     --fail-border: #fca5a5;
-    --fail-text: #7f1d1d;
+    --fail-text: #991b1b;
     --warn-bg: #fffbeb;
     --warn-border: #fcd34d;
-    --warn-text: #78350f;
-    --subtle: #f1f4f9;
+    --warn-text: #92400e;
+    --subtle: #f1f5f9;
+    --subtle-hover: #e8eef5;
     --input-bg: #ffffff;
-    --shadow: 0 1px 3px rgba(15, 23, 42, 0.06);
+    --scroll-thumb: #cbd5e1;
+    --shadow: 0 1px 2px rgba(15, 23, 42, 0.04), 0 8px 24px rgba(15, 23, 42, 0.05);
+    --shadow-hover: 0 12px 28px rgba(15, 23, 42, 0.10);
+    --pip-shadow: 0 24px 64px rgba(15, 23, 42, 0.26);
+    --header-bg: rgba(255, 255, 255, 0.85);
+    --cat-images: #0284c7;
+    --cat-videos: #7c3aed;
+    --cat-documents: #d97706;
+    --cat-contacts: #059669;
+    --cat-audio: #e11d48;
+    --cat-other: #64748b;
   }
   @media (prefers-color-scheme: dark) {
-    :root {
-      --bg: #0e141b;
-      --card: #161f29;
-      --text: #edf2f7;
-      --muted: #98a6b8;
-      --border: #273344;
-      --accent: #14b8a6;
-      --accent-hover: #0d9488;
-      --accent-soft: #102f2d;
-      --accent-text: #04201d;
-      --ok-bg: #0f291c;
-      --ok-border: #1e6b43;
-      --ok-text: #86efac;
-      --fail-bg: #2c1416;
-      --fail-border: #7f2930;
+    :root:not([data-theme="light"]) {
+      color-scheme: dark;
+      --bg: #080d14;
+      --bg-glow-1: rgba(20, 184, 166, 0.14);
+      --bg-glow-2: rgba(56, 189, 248, 0.11);
+      --card: rgba(17, 24, 39, 0.92);
+      --card-highlight: rgba(255, 255, 255, 0.04);
+      --text: #f1f5f9;
+      --muted: #94a3b8;
+      --border: rgba(148, 163, 184, 0.16);
+      --border-strong: rgba(148, 163, 184, 0.28);
+      --accent: #2dd4bf;
+      --accent-2: #38bdf8;
+      --accent-hover: #14b8a6;
+      --accent-soft: rgba(45, 212, 191, 0.12);
+      --accent-ring: rgba(45, 212, 191, 0.26);
+      --accent-text: #042420;
+      --accent-grad: linear-gradient(135deg, #2dd4bf 0%, #38bdf8 100%);
+      --ok-bg: rgba(16, 185, 129, 0.12);
+      --ok-border: rgba(52, 211, 153, 0.36);
+      --ok-text: #6ee7b7;
+      --fail-bg: rgba(239, 68, 68, 0.12);
+      --fail-border: rgba(248, 113, 113, 0.38);
       --fail-text: #fca5a5;
-      --warn-bg: #2b210d;
-      --warn-border: #7a5c14;
+      --warn-bg: rgba(245, 158, 11, 0.12);
+      --warn-border: rgba(251, 191, 36, 0.38);
       --warn-text: #fcd34d;
-      --subtle: #1e2835;
-      --input-bg: #111821;
-      --shadow: none;
+      --subtle: #182232;
+      --subtle-hover: #212e42;
+      --input-bg: #0c1320;
+      --scroll-thumb: #334155;
+      --shadow: inset 0 1px 0 rgba(255, 255, 255, 0.04), 0 10px 30px rgba(0, 0, 0, 0.32);
+      --shadow-hover: 0 14px 36px rgba(0, 0, 0, 0.44);
+      --pip-shadow: 0 28px 72px rgba(0, 0, 0, 0.65);
+      --header-bg: rgba(15, 23, 36, 0.86);
+      --cat-images: #38bdf8;
+      --cat-videos: #a78bfa;
+      --cat-documents: #fbbf24;
+      --cat-contacts: #34d399;
+      --cat-audio: #fb7185;
+      --cat-other: #94a3b8;
     }
   }
+  :root[data-theme="dark"] {
+    color-scheme: dark;
+    --bg: #080d14;
+    --bg-glow-1: rgba(20, 184, 166, 0.14);
+    --bg-glow-2: rgba(56, 189, 248, 0.11);
+    --card: rgba(17, 24, 39, 0.92);
+    --card-highlight: rgba(255, 255, 255, 0.04);
+    --text: #f1f5f9;
+    --muted: #94a3b8;
+    --border: rgba(148, 163, 184, 0.16);
+    --border-strong: rgba(148, 163, 184, 0.28);
+    --accent: #2dd4bf;
+    --accent-2: #38bdf8;
+    --accent-hover: #14b8a6;
+    --accent-soft: rgba(45, 212, 191, 0.12);
+    --accent-ring: rgba(45, 212, 191, 0.26);
+    --accent-text: #042420;
+    --accent-grad: linear-gradient(135deg, #2dd4bf 0%, #38bdf8 100%);
+    --ok-bg: rgba(16, 185, 129, 0.12);
+    --ok-border: rgba(52, 211, 153, 0.36);
+    --ok-text: #6ee7b7;
+    --fail-bg: rgba(239, 68, 68, 0.12);
+    --fail-border: rgba(248, 113, 113, 0.38);
+    --fail-text: #fca5a5;
+    --warn-bg: rgba(245, 158, 11, 0.12);
+    --warn-border: rgba(251, 191, 36, 0.38);
+    --warn-text: #fcd34d;
+    --subtle: #182232;
+    --subtle-hover: #212e42;
+    --input-bg: #0c1320;
+    --scroll-thumb: #334155;
+    --shadow: inset 0 1px 0 rgba(255, 255, 255, 0.04), 0 10px 30px rgba(0, 0, 0, 0.32);
+    --shadow-hover: 0 14px 36px rgba(0, 0, 0, 0.44);
+    --pip-shadow: 0 28px 72px rgba(0, 0, 0, 0.65);
+    --header-bg: rgba(15, 23, 36, 0.86);
+    --cat-images: #38bdf8;
+    --cat-videos: #a78bfa;
+    --cat-documents: #fbbf24;
+    --cat-contacts: #34d399;
+    --cat-audio: #fb7185;
+    --cat-other: #94a3b8;
+  }
   * { box-sizing: border-box; }
+  ::-webkit-scrollbar { width: 8px; height: 8px; }
+  ::-webkit-scrollbar-track { background: transparent; }
+  ::-webkit-scrollbar-thumb { background: var(--scroll-thumb); border-radius: 999px; }
   body {
     margin: 0;
+    min-height: 100vh;
     font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Ubuntu, sans-serif;
-    background: var(--bg);
+    background:
+      radial-gradient(900px 420px at 8% -5%, var(--bg-glow-1), transparent 65%),
+      radial-gradient(760px 380px at 94% 0%, var(--bg-glow-2), transparent 65%),
+      var(--bg);
+    background-attachment: fixed;
     color: var(--text);
     line-height: 1.5;
+    transition: background-color 0.2s ease, color 0.2s ease;
+    -webkit-font-smoothing: antialiased;
   }
   .container {
-    max-width: 1020px;
+    max-width: 1140px;
     margin: 0 auto;
-    padding: 24px 20px 64px;
+    padding: 22px 22px 72px;
   }
   header {
     display: flex;
     align-items: center;
     justify-content: space-between;
     gap: 16px;
-    margin-bottom: 22px;
+    margin-bottom: 20px;
+    padding: 14px 18px;
+    background: var(--header-bg);
+    border: 1px solid var(--border);
+    border-radius: 16px;
+    box-shadow: var(--shadow);
     flex-wrap: wrap;
+    backdrop-filter: blur(10px);
   }
   .brand {
     display: flex;
     align-items: center;
-    gap: 12px;
+    gap: 13px;
   }
   .logo {
-    width: 42px;
-    height: 42px;
-    border-radius: 12px;
-    background: var(--accent);
+    width: 44px;
+    height: 44px;
+    border-radius: 13px;
+    background: var(--accent-grad);
     color: var(--accent-text);
     display: grid;
     place-items: center;
     flex-shrink: 0;
+    box-shadow: 0 6px 16px var(--accent-ring);
   }
-  h1 { font-size: 21px; margin: 0; letter-spacing: -0.01em; }
-  .subtitle { font-size: 13px; color: var(--muted); margin: 2px 0 0; }
+  .header-actions {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    flex-wrap: wrap;
+  }
+  .status-pill {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    font-size: 11.5px;
+    font-weight: 600;
+    color: var(--ok-text);
+    background: var(--ok-bg);
+    border: 1px solid var(--ok-border);
+    border-radius: 999px;
+    padding: 4px 10px;
+  }
+  .status-dot {
+    width: 7px;
+    height: 7px;
+    border-radius: 999px;
+    background: currentColor;
+  }
+  .theme-switch {
+    display: inline-flex;
+    align-items: center;
+    background: var(--subtle);
+    border: 1px solid var(--border);
+    border-radius: 999px;
+    padding: 3px;
+    gap: 2px;
+  }
+  .theme-switch button {
+    border: none;
+    background: transparent;
+    color: var(--muted);
+    padding: 5px 10px;
+    font-size: 12px;
+    font-weight: 600;
+    border-radius: 999px;
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    box-shadow: none;
+  }
+  .theme-switch button:hover:not(:disabled) {
+    color: var(--text);
+    opacity: 1;
+  }
+  .theme-switch button.active {
+    background: var(--card);
+    color: var(--text);
+    box-shadow: 0 1px 4px rgba(15, 23, 42, 0.14);
+  }
+  h1 { font-size: 20px; margin: 0; letter-spacing: -0.02em; font-weight: 700; }
+  .subtitle { font-size: 12.5px; color: var(--muted); margin: 1px 0 0; }
   .card {
     background: var(--card);
     border: 1px solid var(--border);
-    border-radius: 14px;
-    padding: 20px;
-    margin-bottom: 16px;
+    border-radius: 16px;
+    padding: 22px;
+    margin-bottom: 18px;
     box-shadow: var(--shadow);
+    transition: background-color 0.2s ease, border-color 0.2s ease;
   }
   .step-title {
     display: flex;
     align-items: center;
     gap: 10px;
     margin: 0 0 6px;
-    font-size: 16px;
+    font-size: 16.5px;
+    font-weight: 700;
+    letter-spacing: -0.01em;
   }
   .step-num {
-    width: 24px;
-    height: 24px;
+    width: 26px;
+    height: 26px;
     border-radius: 999px;
-    background: var(--accent-soft);
-    color: var(--accent);
+    background: var(--accent-grad);
+    color: var(--accent-text);
     display: inline-grid;
     place-items: center;
-    font-size: 12px;
-    font-weight: 700;
+    font-size: 12.5px;
+    font-weight: 800;
+    box-shadow: 0 4px 10px var(--accent-ring);
   }
   .hint { font-size: 13px; color: var(--muted); margin: 0 0 14px; }
   .row { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
@@ -126,37 +291,48 @@ const String kDesktopBackupHtml = r'''<!DOCTYPE html>
     flex: 1 1 280px;
     min-width: 0;
     padding: 9px 12px;
-    font-size: 14px;
+    font-size: 13.5px;
     border: 1px solid var(--border);
-    border-radius: 8px;
+    border-radius: 9px;
     background: var(--input-bg);
     color: var(--text);
+    transition: border-color 0.15s ease, box-shadow 0.15s ease;
   }
-  input[type="text"].mono { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 13px; }
+  input[type="text"].mono { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 12.5px; }
   input[type="text"]:focus, select:focus {
-    outline: 2px solid var(--accent);
-    outline-offset: -1px;
-    border-color: transparent;
+    outline: none;
+    border-color: var(--accent);
+    box-shadow: 0 0 0 3px var(--accent-ring);
   }
   button {
     padding: 9px 15px;
-    font-size: 14px;
+    font-size: 13.5px;
     font-weight: 600;
-    border-radius: 8px;
+    border-radius: 9px;
     border: 1px solid var(--border);
     background: var(--subtle);
     color: var(--text);
     cursor: pointer;
     white-space: nowrap;
+    transition: background-color 0.15s ease, border-color 0.15s ease, transform 0.1s ease, box-shadow 0.15s ease;
   }
-  button:hover:not(:disabled) { opacity: 0.92; }
+  button:hover:not(:disabled) {
+    background: var(--subtle-hover);
+    border-color: var(--border-strong);
+  }
+  button:active:not(:disabled) { transform: translateY(1px); }
   button:disabled { opacity: 0.45; cursor: not-allowed; }
   button.primary {
-    background: var(--accent);
-    border-color: var(--accent);
+    background: var(--accent-grad);
+    border-color: transparent;
     color: var(--accent-text);
+    box-shadow: 0 4px 12px var(--accent-ring);
   }
-  button.primary:hover:not(:disabled) { background: var(--accent-hover); }
+  button.primary:hover:not(:disabled) {
+    filter: brightness(1.06);
+    border-color: transparent;
+    box-shadow: 0 6px 16px var(--accent-ring);
+  }
   button.danger {
     background: var(--fail-bg);
     border-color: var(--fail-border);
@@ -164,10 +340,15 @@ const String kDesktopBackupHtml = r'''<!DOCTYPE html>
   }
   button.ghost {
     background: transparent;
+    border-color: var(--border);
     color: var(--muted);
-    font-weight: 500;
-    font-size: 13px;
-    padding: 6px 10px;
+    font-weight: 600;
+    font-size: 12.5px;
+    padding: 6px 12px;
+  }
+  button.ghost:hover:not(:disabled) {
+    color: var(--text);
+    background: var(--subtle);
   }
   .devices-grid {
     display: grid;
@@ -226,21 +407,42 @@ const String kDesktopBackupHtml = r'''<!DOCTYPE html>
   .device-sub { font-size: 12px; color: var(--muted); word-break: break-all; }
   .cat-grid {
     display: grid;
-    grid-template-columns: repeat(auto-fit, minmax(170px, 1fr));
+    grid-template-columns: repeat(auto-fit, minmax(168px, 1fr));
     gap: 10px;
     margin-bottom: 16px;
   }
   .cat-card {
+    --cat-color: var(--accent);
     border: 1px solid var(--border);
-    border-radius: 12px;
-    padding: 12px;
+    border-radius: 13px;
+    padding: 12px 13px;
     background: var(--subtle);
     cursor: pointer;
-    transition: border-color 0.12s ease, background 0.12s ease;
+    position: relative;
+    transition: border-color 0.15s ease, background-color 0.15s ease, transform 0.12s ease, box-shadow 0.15s ease;
+  }
+  .cat-card[data-cat="images"] { --cat-color: var(--cat-images); }
+  .cat-card[data-cat="videos"] { --cat-color: var(--cat-videos); }
+  .cat-card[data-cat="documents"] { --cat-color: var(--cat-documents); }
+  .cat-card[data-cat="contacts"] { --cat-color: var(--cat-contacts); }
+  .cat-card[data-cat="audio"] { --cat-color: var(--cat-audio); }
+  .cat-card[data-cat="other"] { --cat-color: var(--cat-other); }
+  .cat-card:hover {
+    border-color: var(--cat-color);
+    transform: translateY(-2px);
+    box-shadow: var(--shadow);
   }
   .cat-card.active {
-    border-color: var(--accent);
+    border-color: var(--cat-color);
     background: var(--accent-soft);
+    box-shadow: 0 0 0 1px var(--cat-color);
+  }
+  .cat-dot {
+    width: 9px;
+    height: 9px;
+    border-radius: 999px;
+    background: var(--cat-color);
+    flex-shrink: 0;
   }
   .cat-head {
     display: flex;
@@ -256,8 +458,8 @@ const String kDesktopBackupHtml = r'''<!DOCTYPE html>
     gap: 7px;
     cursor: pointer;
   }
-  .cat-meta { font-size: 12px; color: var(--muted); margin-top: 6px; }
-  .cat-selected { font-size: 12px; color: var(--accent); font-weight: 600; margin-top: 2px; }
+  .cat-meta { font-size: 12px; color: var(--muted); margin-top: 7px; font-variant-numeric: tabular-nums; }
+  .cat-selected { font-size: 12px; color: var(--cat-color); font-weight: 700; margin-top: 2px; font-variant-numeric: tabular-nums; }
   .browser-split {
     display: grid;
     grid-template-columns: 240px 1fr;
@@ -322,15 +524,19 @@ const String kDesktopBackupHtml = r'''<!DOCTYPE html>
   }
   .media-tile {
     border: 1px solid var(--border);
-    border-radius: 10px;
+    border-radius: 12px;
     background: var(--card);
     overflow: hidden;
     display: flex;
     flex-direction: column;
-    transition: border-color 0.12s ease, transform 0.1s ease;
+    transition: border-color 0.15s ease, transform 0.15s ease, box-shadow 0.15s ease;
     cursor: pointer;
   }
-  .media-tile:hover { border-color: var(--accent); transform: translateY(-1px); }
+  .media-tile:hover {
+    border-color: var(--accent);
+    transform: translateY(-2px);
+    box-shadow: var(--shadow-hover);
+  }
   .media-tile.selected { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent); }
   .tile-thumb {
     position: relative;
@@ -407,9 +613,9 @@ const String kDesktopBackupHtml = r'''<!DOCTYPE html>
     max-width: calc(100vw - 24px);
     max-height: calc(100vh - 24px);
     background: var(--card);
-    border: 1px solid var(--border);
-    border-radius: 14px;
-    box-shadow: 0 18px 48px rgba(0, 0, 0, 0.28);
+    border: 1px solid var(--border-strong);
+    border-radius: 16px;
+    box-shadow: var(--pip-shadow);
     z-index: 1000;
     display: flex;
     flex-direction: column;
@@ -610,7 +816,7 @@ const String kDesktopBackupHtml = r'''<!DOCTYPE html>
     font-variant-numeric: tabular-nums;
   }
   .bar-bg { height: 14px; background: var(--card); border: 1px solid var(--border); border-radius: 999px; overflow: hidden; }
-  .bar-fill { height: 100%; width: 0%; background: var(--accent); transition: width 0.15s ease; }
+  .bar-fill { height: 100%; width: 0%; background: var(--accent-grad); transition: width 0.15s ease; border-radius: 999px; }
   .bar-fill.indeterminate { width: 35%; animation: slide 1.2s infinite ease-in-out; }
   @keyframes slide {
     0% { margin-left: 0%; }
@@ -702,7 +908,27 @@ const String kDesktopBackupHtml = r'''<!DOCTYPE html>
         <p class="subtitle">Connect Android via USB &middot; Scan &middot; Separate &middot; Select &middot; Read-only on phone</p>
       </div>
     </div>
-    <button id="quitBtn" class="ghost" type="button">Quit App</button>
+    <div class="header-actions">
+      <span class="status-pill" title="Source files on your phone are never edited or deleted">
+        <span class="status-dot"></span> Read-only
+      </span>
+      <div class="theme-switch" role="group" aria-label="Color theme">
+        <button id="themeLightBtn" type="button" title="Light mode">
+          <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <circle cx="12" cy="12" r="4"/>
+            <path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M4.93 19.07l1.41-1.41M17.66 6.34l1.41-1.41"/>
+          </svg>
+          Light
+        </button>
+        <button id="themeDarkBtn" type="button" title="Dark mode">
+          <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/>
+          </svg>
+          Dark
+        </button>
+      </div>
+      <button id="quitBtn" class="ghost" type="button">Quit App</button>
+    </div>
   </header>
 
   <!-- Step 1: Device & Scan -->
@@ -1182,6 +1408,7 @@ const String kDesktopBackupHtml = r'''<!DOCTYPE html>
     for (const c of categories) {
       const card = document.createElement('div');
       card.className = 'cat-card' + (c.id === activeCategory ? ' active' : '');
+      card.setAttribute('data-cat', c.id);
 
       const head = document.createElement('div');
       head.className = 'cat-head';
@@ -1195,10 +1422,12 @@ const String kDesktopBackupHtml = r'''<!DOCTYPE html>
       cb.addEventListener('change', async () => {
         await updateSelection({ action: 'category', category: c.id, selected: cb.checked });
       });
+      const dot = document.createElement('span');
+      dot.className = 'cat-dot';
       const title = document.createElement('span');
       title.textContent = c.label;
       label.append(cb, title);
-      head.appendChild(label);
+      head.append(label, dot);
 
       const meta = document.createElement('div');
       meta.className = 'cat-meta';
@@ -2161,6 +2390,36 @@ const String kDesktopBackupHtml = r'''<!DOCTYPE html>
       '<div class="container"><div class="card"><h2>Phone Backup (USB) stopped</h2>' +
       '<p class="hint" style="margin-bottom:0;">You can close this browser tab. Reopen anytime from your Applications menu.</p></div></div>';
   });
+
+  // Theme toggle (persists in localStorage; falls back to OS preference).
+  (() => {
+    const lightBtn = $('themeLightBtn');
+    const darkBtn = $('themeDarkBtn');
+    const mq = window.matchMedia('(prefers-color-scheme: dark)');
+
+    function effectiveTheme() {
+      const explicit = document.documentElement.getAttribute('data-theme');
+      if (explicit === 'light' || explicit === 'dark') return explicit;
+      return mq.matches ? 'dark' : 'light';
+    }
+
+    function syncButtons() {
+      const active = effectiveTheme();
+      lightBtn.classList.toggle('active', active === 'light');
+      darkBtn.classList.toggle('active', active === 'dark');
+    }
+
+    function setTheme(theme) {
+      document.documentElement.setAttribute('data-theme', theme);
+      try { localStorage.setItem('pb-theme', theme); } catch (_) {}
+      syncButtons();
+    }
+
+    lightBtn.addEventListener('click', () => setTheme('light'));
+    darkBtn.addEventListener('click', () => setTheme('dark'));
+    if (mq.addEventListener) mq.addEventListener('change', syncButtons);
+    syncButtons();
+  })();
 
   refreshState().catch((err) => {
     showBanner(scanError, 'fail', 'Could not connect to Phone Backup: ' + err.message);
