@@ -1,0 +1,11 @@
+name: desktop_backup
+description: PC-driven USB/MTP Android backup web app (scan, categorize, select, back up, verify).
+publish_to: none
+environment:
+  sdk: ^3.7.2
+dependencies:
+  core:
+    path: ../core
+  crypto: ^3.0.6
+dev_dependencies:
+  test: ^1.25.0

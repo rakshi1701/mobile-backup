@@ -1,0 +1,61 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+# Installed copy gets this set to the repo's receiver/ directory by install.sh.
+DEFAULT_RECEIVER_DIR="__PHONEBACKUP_RECEIVER_DIR__"
+
+show_error() {
+    local msg="$1"
+    if command -v zenity >/dev/null 2>&1; then
+        zenity --error --title="Phone Backup — Verify" --text="$msg" >/dev/null 2>&1 || true
+    fi
+    printf 'Error: %s\n' "$msg" >&2
+    exit 1
+}
+
+resolve_target_dir() {
+    local selected="${NAUTILUS_SCRIPT_SELECTED_FILE_PATHS:-}"
+    selected="${selected%$'\n'}"
+
+    if [[ -n "$selected" ]]; then
+        if [[ "$selected" == *$'\n'* ]]; then
+            show_error "Select a single backup folder (or right-click empty space inside one)."
+        fi
+        printf '%s' "$selected"
+        return 0
+    fi
+
+    local uri="${NAUTILUS_SCRIPT_CURRENT_URI:-}"
+    if [[ -z "$uri" ]]; then
+        show_error "Could not determine the selected folder from Nautilus."
+    fi
+
+    python3 -c '
+import sys
+from urllib.parse import urlsplit
+from urllib.request import url2pathname
+
+u = urlsplit(sys.argv[1])
+if u.scheme != "file" or u.netloc not in ("", "localhost"):
+    sys.exit(2)
+print(url2pathname(u.path), end="")
+' "$uri" || show_error "Only local folders are supported (got: $uri)."
+}
+
+TARGET_DIR="$(resolve_target_dir)"
+
+if [[ ! -d "$TARGET_DIR" ]]; then
+    show_error "Please select a folder, not a file:
+$TARGET_DIR"
+fi
+
+RECEIVER_DIR="${PHONEBACKUP_RECEIVER_DIR:-$DEFAULT_RECEIVER_DIR}"
+LAUNCHER="$RECEIVER_DIR/linux/launch-ui.sh"
+if [[ ! -x "$LAUNCHER" ]]; then
+    LAUNCHER="${XDG_DATA_HOME:-$HOME/.local/share}/phonebackup/launch-ui.sh"
+fi
+if [[ ! -x "$LAUNCHER" ]]; then
+    show_error "Phone Backup launcher not found. Re-run receiver/linux/install.sh."
+fi
+
+PHONEBACKUP_RECEIVER_DIR="$RECEIVER_DIR" exec "$LAUNCHER" "$TARGET_DIR"
