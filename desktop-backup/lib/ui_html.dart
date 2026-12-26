@@ -280,7 +280,228 @@ const String kDesktopBackupHtml = r'''<!DOCTYPE html>
   }
   .file-toolbar input[type="text"] { flex: 1 1 160px; padding: 6px 10px; font-size: 13px; }
   .file-toolbar button { padding: 6px 10px; font-size: 12px; }
-  .file-list { max-height: 310px; overflow-y: auto; }
+  .file-list { max-height: 460px; overflow-y: auto; }
+  .view-toggle { display: inline-flex; border: 1px solid var(--border); border-radius: 8px; overflow: hidden; }
+  .view-toggle button { border: none; border-radius: 0; padding: 6px 10px; font-size: 12px; background: var(--input-bg); color: var(--muted); }
+  .view-toggle button.active { background: var(--accent); color: var(--accent-text); }
+  .media-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(150px, 1fr));
+    gap: 10px;
+    padding: 12px;
+  }
+  .media-tile {
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    background: var(--card);
+    overflow: hidden;
+    display: flex;
+    flex-direction: column;
+    transition: border-color 0.12s ease, transform 0.1s ease;
+    cursor: pointer;
+  }
+  .media-tile:hover { border-color: var(--accent); transform: translateY(-1px); }
+  .media-tile.selected { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent); }
+  .tile-thumb {
+    position: relative;
+    aspect-ratio: 4 / 3;
+    background: var(--subtle);
+    display: grid;
+    place-items: center;
+    overflow: hidden;
+  }
+  .tile-thumb img { width: 100%; height: 100%; object-fit: cover; display: block; }
+  .tile-check {
+    position: absolute;
+    top: 6px;
+    left: 6px;
+    width: 22px;
+    height: 22px;
+    border-radius: 6px;
+    background: rgba(15, 23, 42, 0.55);
+    display: grid;
+    place-items: center;
+    z-index: 2;
+  }
+  .tile-check input { width: 15px; height: 15px; margin: 0; cursor: pointer; accent-color: var(--accent); }
+  .tile-badge {
+    position: absolute;
+    bottom: 6px;
+    right: 6px;
+    font-size: 10px;
+    font-weight: 700;
+    padding: 2px 6px;
+    border-radius: 5px;
+    background: rgba(15, 23, 42, 0.72);
+    color: #fff;
+    text-transform: uppercase;
+  }
+  .tile-play {
+    width: 40px;
+    height: 40px;
+    border-radius: 999px;
+    background: rgba(15, 23, 42, 0.72);
+    color: #fff;
+    display: grid;
+    place-items: center;
+    font-size: 16px;
+    padding-left: 3px;
+  }
+  .tile-icon {
+    font-size: 13px;
+    font-weight: 800;
+    letter-spacing: 0.04em;
+    color: var(--accent);
+    background: var(--accent-soft);
+    padding: 10px 14px;
+    border-radius: 10px;
+    text-transform: uppercase;
+  }
+  .tile-info { padding: 7px 9px; }
+  .tile-name {
+    font-size: 12px;
+    font-weight: 600;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .tile-meta { font-size: 11px; color: var(--muted); margin-top: 1px; }
+  .pip-window {
+    position: fixed;
+    right: 20px;
+    bottom: 20px;
+    width: 500px;
+    height: 460px;
+    min-width: 300px;
+    min-height: 240px;
+    max-width: calc(100vw - 24px);
+    max-height: calc(100vh - 24px);
+    background: var(--card);
+    border: 1px solid var(--border);
+    border-radius: 14px;
+    box-shadow: 0 18px 48px rgba(0, 0, 0, 0.28);
+    z-index: 1000;
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
+    resize: both;
+  }
+  .pip-window.expanded {
+    right: 24px !important;
+    bottom: 24px !important;
+    left: 24px !important;
+    top: 24px !important;
+    width: auto !important;
+    height: auto !important;
+    resize: none;
+  }
+  .pip-header {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 8px 10px;
+    background: var(--subtle);
+    border-bottom: 1px solid var(--border);
+    cursor: move;
+    user-select: none;
+    flex-shrink: 0;
+  }
+  .pip-title {
+    flex: 1;
+    min-width: 0;
+    font-size: 13px;
+    font-weight: 600;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .pip-header button {
+    padding: 4px 8px;
+    font-size: 12px;
+    border-radius: 6px;
+  }
+  .pip-body {
+    flex: 1 1 0;
+    min-height: 0;
+    min-width: 0;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    background: #0b0f14;
+    overflow: hidden;
+    position: relative;
+  }
+  .pip-body img {
+    width: 100%;
+    height: 100%;
+    min-width: 0;
+    min-height: 0;
+    object-fit: contain;
+    display: block;
+  }
+  .pip-body video {
+    width: 100%;
+    height: 100%;
+    min-width: 0;
+    min-height: 0;
+    object-fit: contain;
+    background: #000;
+  }
+  .pip-body iframe { width: 100%; height: 100%; border: none; background: #fff; }
+  .pip-body pre {
+    width: 100%;
+    height: 100%;
+    margin: 0;
+    padding: 12px;
+    overflow: auto;
+    font-size: 12px;
+    font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+    white-space: pre-wrap;
+    word-break: break-word;
+    background: var(--input-bg);
+    color: var(--text);
+  }
+  .pip-audio-wrap {
+    width: 100%;
+    height: 100%;
+    padding: 20px;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 14px;
+    text-align: center;
+    background: var(--bg);
+  }
+  .pip-audio-wrap audio { width: 100%; max-width: 380px; }
+  .pip-fallback {
+    width: 100%;
+    height: 100%;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    padding: 24px;
+    text-align: center;
+    background: var(--bg);
+  }
+  .pip-fallback p { font-size: 13px; color: var(--muted); margin: 8px 0 14px; max-width: 360px; }
+  .pip-footer {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    padding: 7px 10px;
+    background: var(--subtle);
+    border-top: 1px solid var(--border);
+    font-size: 12px;
+    color: var(--muted);
+    flex-wrap: wrap;
+    flex-shrink: 0;
+  }
+  .pip-footer button { padding: 4px 10px; font-size: 12px; }
+  .name-link { cursor: pointer; color: var(--text); }
+  .name-link:hover { color: var(--accent); text-decoration: underline; }
   table { width: 100%; border-collapse: collapse; font-size: 13px; }
   th, td {
     text-align: left;
@@ -459,11 +680,16 @@ const String kDesktopBackupHtml = r'''<!DOCTYPE html>
       <div class="file-panel">
         <div class="file-toolbar">
           <input id="searchInput" type="text" placeholder="Filter filenames in this category…" autocomplete="off">
+          <div class="view-toggle" role="group" aria-label="View mode">
+            <button id="gridViewBtn" class="active" type="button">Grid</button>
+            <button id="listViewBtn" type="button">List</button>
+          </div>
           <button id="selectCatBtn" type="button">Select category</button>
           <button id="clearCatBtn" type="button">Clear category</button>
         </div>
         <div class="file-list">
-          <table>
+          <div id="mediaGrid" class="media-grid"></div>
+          <table id="fileTable" class="hidden">
             <thead>
               <tr>
                 <th style="width: 34px;"></th>
@@ -532,13 +758,36 @@ const String kDesktopBackupHtml = r'''<!DOCTYPE html>
       <div id="backupIssuesWrap"></div>
     </div>
   </section>
+  <!-- Floating PiP Media / Document Viewer -->
+  <div id="pipWindow" class="pip-window hidden" role="dialog" aria-label="Media preview">
+    <div id="pipHeader" class="pip-header">
+      <span id="pipTitle" class="pip-title">Preview</span>
+      <button id="pipNativeBtn" type="button" class="hidden" title="Pop video into floating OS Picture-in-Picture">PiP</button>
+      <button id="pipExpandBtn" type="button" title="Expand or restore">Expand</button>
+      <button id="pipCloseBtn" type="button" title="Close (Esc)">&times;</button>
+    </div>
+    <div id="pipBody" class="pip-body"></div>
+    <div class="pip-footer">
+      <label class="check-label" style="color:var(--text);">
+        <input id="pipSelectChk" type="checkbox">
+        Selected for backup
+      </label>
+      <span id="pipMeta"></span>
+      <div class="row" style="gap:6px;">
+        <button id="pipPrevBtn" type="button">&larr; Prev</button>
+        <button id="pipNextBtn" type="button">Next &rarr;</button>
+        <a id="pipDownloadLink" href="#" style="text-decoration:none;"><button type="button">Download</button></a>
+      </div>
+    </div>
+  </div>
 </div>
 
 <script>
 (() => {
   const params = new URLSearchParams(window.location.search);
   const TOKEN = params.get('token') || '';
-  const PAGE_SIZE = 100;
+  const PAGE_SIZE_GRID = 36;
+  const PAGE_SIZE_LIST = 100;
 
   let pollTimer = null;
   let lastScanSeq = -1;
@@ -547,6 +796,10 @@ const String kDesktopBackupHtml = r'''<!DOCTYPE html>
   let activeFolder = null; // null = all folders in category
   let searchQuery = '';
   let pageOffset = 0;
+  let viewMode = 'grid';
+  let pageFiles = [];
+  let pipIndex = -1;
+  let activeVideoEl = null;
   let currentState = null;
 
   const $ = (id) => document.getElementById(id);
@@ -569,11 +822,27 @@ const String kDesktopBackupHtml = r'''<!DOCTYPE html>
   const categoryGrid = $('categoryGrid');
   const folderPanel = $('folderPanel');
   const searchInput = $('searchInput');
+  const gridViewBtn = $('gridViewBtn');
+  const listViewBtn = $('listViewBtn');
+  const mediaGrid = $('mediaGrid');
+  const fileTable = $('fileTable');
   const fileTableBody = $('fileTableBody');
   const pagerInfo = $('pagerInfo');
   const prevPageBtn = $('prevPageBtn');
   const nextPageBtn = $('nextPageBtn');
   const selectionSummaryText = $('selectionSummaryText');
+  const pipWindow = $('pipWindow');
+  const pipHeader = $('pipHeader');
+  const pipTitle = $('pipTitle');
+  const pipBody = $('pipBody');
+  const pipMeta = $('pipMeta');
+  const pipSelectChk = $('pipSelectChk');
+  const pipPrevBtn = $('pipPrevBtn');
+  const pipNextBtn = $('pipNextBtn');
+  const pipNativeBtn = $('pipNativeBtn');
+  const pipExpandBtn = $('pipExpandBtn');
+  const pipCloseBtn = $('pipCloseBtn');
+  const pipDownloadLink = $('pipDownloadLink');
 
   const backupCard = $('backupCard');
   const destInput = $('destInput');
@@ -842,30 +1111,260 @@ const String kDesktopBackupHtml = r'''<!DOCTYPE html>
     await loadFiles();
   }
 
+  function pageSize() {
+    return viewMode === 'grid' ? PAGE_SIZE_GRID : PAGE_SIZE_LIST;
+  }
+
+  function fileExt(name) {
+    const i = name.lastIndexOf('.');
+    return (i > 0 && i < name.length - 1) ? name.substring(i + 1).toLowerCase() : 'file';
+  }
+
+  function mediaUrl(relPath, download = false) {
+    const qs = new URLSearchParams({ token: TOKEN, path: relPath });
+    if (download) qs.set('download', '1');
+    return '/api/media?' + qs.toString();
+  }
+
+  const TEXT_PREVIEW_EXTS = new Set([
+    'txt', 'md', 'log', 'csv', 'tsv', 'json', 'xml', 'yaml', 'yml', 'vcf', 'vcard',
+  ]);
+  const BROWSER_IMAGE_EXTS = new Set([
+    'jpg', 'jpeg', 'jfif', 'png', 'gif', 'webp', 'bmp', 'svg', 'avif', 'ico',
+  ]);
+
+  function stopActiveVideo() {
+    if (activeVideoEl) {
+      try {
+        activeVideoEl.pause();
+        activeVideoEl.removeAttribute('src');
+        activeVideoEl.load();
+      } catch (_) {}
+      activeVideoEl = null;
+    }
+  }
+
+  function closePip() {
+    stopActiveVideo();
+    pipBody.innerHTML = '';
+    pipWindow.classList.add('hidden');
+    pipIndex = -1;
+  }
+
+  async function openPipAt(idx) {
+    if (idx < 0 || idx >= pageFiles.length) return;
+    stopActiveVideo();
+    pipIndex = idx;
+    const f = pageFiles[idx];
+    const ext = fileExt(f.name);
+    const url = mediaUrl(f.relativePath, false);
+
+    pipTitle.textContent = f.name;
+    pipTitle.title = f.relativePath;
+    pipMeta.textContent = (f.folder || '(root)') + ' · ' + fmtBytes(f.size);
+    pipSelectChk.checked = Boolean(f.selected);
+    pipPrevBtn.disabled = idx <= 0;
+    pipNextBtn.disabled = idx >= pageFiles.length - 1;
+    pipDownloadLink.href = mediaUrl(f.relativePath, true);
+    pipNativeBtn.classList.add('hidden');
+    pipBody.innerHTML = '';
+    pipWindow.classList.remove('hidden');
+
+    if (f.category === 'images' && BROWSER_IMAGE_EXTS.has(ext)) {
+      const img = document.createElement('img');
+      img.src = url;
+      img.alt = f.name;
+      img.onerror = () => showPipFallback(f, 'Browser could not decode this image format.');
+      pipBody.appendChild(img);
+    } else if (f.category === 'videos') {
+      const video = document.createElement('video');
+      video.controls = true;
+      video.autoplay = true;
+      video.playsInline = true;
+      video.src = url;
+      video.onerror = () => showPipFallback(f, 'Browser cannot play this video codec directly — use Download to play in VLC.');
+      activeVideoEl = video;
+      if (document.pictureInPictureEnabled) {
+        pipNativeBtn.classList.remove('hidden');
+      }
+      pipBody.appendChild(video);
+    } else if (f.category === 'audio') {
+      const wrap = document.createElement('div');
+      wrap.className = 'pip-audio-wrap';
+      const icon = document.createElement('div');
+      icon.className = 'tile-icon';
+      icon.textContent = ext.toUpperCase();
+      const name = document.createElement('div');
+      name.style.fontWeight = '600';
+      name.textContent = f.name;
+      const audio = document.createElement('audio');
+      audio.controls = true;
+      audio.autoplay = true;
+      audio.src = url;
+      activeVideoEl = audio;
+      wrap.append(icon, name, audio);
+      pipBody.appendChild(wrap);
+    } else if (ext === 'pdf') {
+      const frame = document.createElement('iframe');
+      frame.src = url;
+      frame.title = f.name;
+      pipBody.appendChild(frame);
+    } else if (TEXT_PREVIEW_EXTS.has(ext)) {
+      const pre = document.createElement('pre');
+      pre.textContent = 'Loading preview…';
+      pipBody.appendChild(pre);
+      try {
+        const res = await fetch(url, { headers: { 'X-Session-Token': TOKEN } });
+        if (!res.ok) throw new Error('HTTP ' + res.status);
+        const text = await res.text();
+        if (pipIndex === idx) {
+          pre.textContent = text.length > 200000
+            ? text.substring(0, 200000) + '\n\n… (preview truncated at 200 KB — click Download for full file)'
+            : text;
+        }
+      } catch (err) {
+        if (pipIndex === idx) {
+          pre.textContent = 'Could not load text preview: ' + err.message;
+        }
+      }
+    } else {
+      showPipFallback(
+        f,
+        'Preview for .' + ext + ' files is not built into the browser. Click Download to open it in your desktop viewer.'
+      );
+    }
+  }
+
+  function showPipFallback(f, message) {
+    pipBody.innerHTML = '';
+    const box = document.createElement('div');
+    box.className = 'pip-fallback';
+    const badge = document.createElement('div');
+    badge.className = 'tile-icon';
+    badge.style.display = 'inline-block';
+    badge.textContent = fileExt(f.name);
+    const p = document.createElement('p');
+    p.textContent = message;
+    const link = document.createElement('a');
+    link.href = mediaUrl(f.relativePath, true);
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'primary';
+    btn.textContent = 'Download / Open';
+    link.appendChild(btn);
+    box.append(badge, p, link);
+    pipBody.appendChild(box);
+  }
+
+  function renderGridTile(f, idx) {
+    const ext = fileExt(f.name);
+    const tile = document.createElement('div');
+    tile.className = 'media-tile' + (f.selected ? ' selected' : '');
+
+    const thumb = document.createElement('div');
+    thumb.className = 'tile-thumb';
+
+    const checkWrap = document.createElement('div');
+    checkWrap.className = 'tile-check';
+    const cb = document.createElement('input');
+    cb.type = 'checkbox';
+    cb.checked = f.selected;
+    cb.addEventListener('click', (e) => e.stopPropagation());
+    cb.addEventListener('change', async () => {
+      await updateSelection({ action: 'files', paths: [f.relativePath], selected: cb.checked });
+    });
+    checkWrap.appendChild(cb);
+    thumb.appendChild(checkWrap);
+
+    if (f.category === 'images' && BROWSER_IMAGE_EXTS.has(ext)) {
+      const img = document.createElement('img');
+      img.loading = 'lazy';
+      img.decoding = 'async';
+      img.alt = f.name;
+      img.src = mediaUrl(f.relativePath, false);
+      img.onerror = () => {
+        img.remove();
+        const fallback = document.createElement('div');
+        fallback.className = 'tile-icon';
+        fallback.textContent = ext;
+        thumb.appendChild(fallback);
+      };
+      thumb.appendChild(img);
+    } else if (f.category === 'videos') {
+      const play = document.createElement('div');
+      play.className = 'tile-play';
+      play.textContent = '▶';
+      thumb.appendChild(play);
+      const badge = document.createElement('span');
+      badge.className = 'tile-badge';
+      badge.textContent = ext;
+      thumb.appendChild(badge);
+    } else {
+      const icon = document.createElement('div');
+      icon.className = 'tile-icon';
+      icon.textContent = ext;
+      thumb.appendChild(icon);
+    }
+
+    const info = document.createElement('div');
+    info.className = 'tile-info';
+    const name = document.createElement('div');
+    name.className = 'tile-name';
+    name.title = f.relativePath;
+    name.textContent = f.name;
+    const meta = document.createElement('div');
+    meta.className = 'tile-meta';
+    meta.textContent = fmtBytes(f.size);
+    info.append(name, meta);
+
+    tile.append(thumb, info);
+    tile.addEventListener('click', () => openPipAt(idx));
+    return tile;
+  }
+
   async function loadFiles() {
     if (!currentState || !currentState.hasScan) return;
+    const limit = pageSize();
     const qs = new URLSearchParams({
       category: activeCategory,
       offset: String(pageOffset),
-      limit: String(PAGE_SIZE),
+      limit: String(limit),
     });
     if (activeFolder !== null) qs.set('folder', activeFolder);
     if (searchQuery) qs.set('query', searchQuery);
 
     const data = await api('/api/files?' + qs.toString());
+    pageFiles = data.files || [];
+
+    gridViewBtn.classList.toggle('active', viewMode === 'grid');
+    listViewBtn.classList.toggle('active', viewMode === 'list');
+    mediaGrid.classList.toggle('hidden', viewMode !== 'grid');
+    fileTable.classList.toggle('hidden', viewMode !== 'list');
+
+    mediaGrid.innerHTML = '';
     fileTableBody.innerHTML = '';
 
-    if (data.files.length === 0) {
-      const tr = document.createElement('tr');
-      const td = document.createElement('td');
-      td.colSpan = 3;
-      td.style.color = 'var(--muted)';
-      td.style.padding = '18px 12px';
-      td.textContent = 'No files match this filter.';
-      tr.appendChild(td);
-      fileTableBody.appendChild(tr);
+    if (pageFiles.length === 0) {
+      if (viewMode === 'grid') {
+        const empty = document.createElement('div');
+        empty.style.color = 'var(--muted)';
+        empty.style.padding = '18px 8px';
+        empty.textContent = 'No files match this filter.';
+        mediaGrid.appendChild(empty);
+      } else {
+        const tr = document.createElement('tr');
+        const td = document.createElement('td');
+        td.colSpan = 3;
+        td.style.color = 'var(--muted)';
+        td.style.padding = '18px 12px';
+        td.textContent = 'No files match this filter.';
+        tr.appendChild(td);
+        fileTableBody.appendChild(tr);
+      }
+    } else if (viewMode === 'grid') {
+      pageFiles.forEach((f, idx) => mediaGrid.appendChild(renderGridTile(f, idx)));
     } else {
-      for (const f of data.files) {
+      pageFiles.forEach((f, idx) => {
         const tr = document.createElement('tr');
         const tdCheck = document.createElement('td');
         const cb = document.createElement('input');
@@ -878,8 +1377,9 @@ const String kDesktopBackupHtml = r'''<!DOCTYPE html>
 
         const tdName = document.createElement('td');
         const nameDiv = document.createElement('div');
-        nameDiv.className = 'name-cell';
+        nameDiv.className = 'name-cell name-link';
         nameDiv.textContent = f.name;
+        nameDiv.addEventListener('click', () => openPipAt(idx));
         const folderDiv = document.createElement('div');
         folderDiv.className = 'sub-cell';
         folderDiv.textContent = f.folder || '(root)';
@@ -891,14 +1391,18 @@ const String kDesktopBackupHtml = r'''<!DOCTYPE html>
 
         tr.append(tdCheck, tdName, tdSize);
         fileTableBody.appendChild(tr);
-      }
+      });
     }
 
     const start = data.total === 0 ? 0 : pageOffset + 1;
-    const end = Math.min(data.total, pageOffset + data.files.length);
+    const end = Math.min(data.total, pageOffset + pageFiles.length);
     pagerInfo.textContent = 'Showing ' + start + '–' + end + ' of ' + data.total;
     prevPageBtn.disabled = pageOffset === 0;
-    nextPageBtn.disabled = pageOffset + PAGE_SIZE >= data.total;
+    nextPageBtn.disabled = pageOffset + limit >= data.total;
+
+    if (pipIndex >= 0 && pipIndex < pageFiles.length) {
+      pipSelectChk.checked = Boolean(pageFiles[pipIndex].selected);
+    }
   }
 
   async function updateSelection(payload) {
@@ -1099,14 +1603,87 @@ const String kDesktopBackupHtml = r'''<!DOCTYPE html>
     }, 200);
   });
 
+  gridViewBtn.addEventListener('click', () => {
+    if (viewMode === 'grid') return;
+    viewMode = 'grid';
+    pageOffset = 0;
+    loadFiles();
+  });
+
+  listViewBtn.addEventListener('click', () => {
+    if (viewMode === 'list') return;
+    viewMode = 'list';
+    pageOffset = 0;
+    loadFiles();
+  });
+
   prevPageBtn.addEventListener('click', () => {
-    pageOffset = Math.max(0, pageOffset - PAGE_SIZE);
+    pageOffset = Math.max(0, pageOffset - pageSize());
     loadFiles();
   });
 
   nextPageBtn.addEventListener('click', () => {
-    pageOffset += PAGE_SIZE;
+    pageOffset += pageSize();
     loadFiles();
+  });
+
+  pipCloseBtn.addEventListener('click', closePip);
+  pipPrevBtn.addEventListener('click', () => openPipAt(pipIndex - 1));
+  pipNextBtn.addEventListener('click', () => openPipAt(pipIndex + 1));
+  pipSelectChk.addEventListener('change', async () => {
+    if (pipIndex < 0 || pipIndex >= pageFiles.length) return;
+    const f = pageFiles[pipIndex];
+    await updateSelection({ action: 'files', paths: [f.relativePath], selected: pipSelectChk.checked });
+  });
+  pipExpandBtn.addEventListener('click', () => {
+    const expanded = pipWindow.classList.toggle('expanded');
+    pipExpandBtn.textContent = expanded ? 'Restore' : 'Expand';
+  });
+  pipNativeBtn.addEventListener('click', async () => {
+    if (activeVideoEl && activeVideoEl.tagName === 'VIDEO' && document.pictureInPictureEnabled) {
+      try {
+        if (document.pictureInPictureElement === activeVideoEl) {
+          await document.exitPictureInPicture();
+        } else {
+          await activeVideoEl.requestPictureInPicture();
+        }
+      } catch (_) {}
+    }
+  });
+
+  // Drag floating PiP popup by its title bar.
+  (() => {
+    let dragging = false;
+    let dx = 0;
+    let dy = 0;
+    pipHeader.addEventListener('mousedown', (e) => {
+      if (e.target.tagName === 'BUTTON' || pipWindow.classList.contains('expanded')) return;
+      const rect = pipWindow.getBoundingClientRect();
+      dragging = true;
+      dx = e.clientX - rect.left;
+      dy = e.clientY - rect.top;
+      pipWindow.style.right = 'auto';
+      pipWindow.style.bottom = 'auto';
+      pipWindow.style.left = rect.left + 'px';
+      pipWindow.style.top = rect.top + 'px';
+      e.preventDefault();
+    });
+    window.addEventListener('mousemove', (e) => {
+      if (!dragging) return;
+      const maxX = Math.max(0, window.innerWidth - pipWindow.offsetWidth);
+      const maxY = Math.max(0, window.innerHeight - pipWindow.offsetHeight);
+      pipWindow.style.left = Math.min(maxX, Math.max(0, e.clientX - dx)) + 'px';
+      pipWindow.style.top = Math.min(maxY, Math.max(0, e.clientY - dy)) + 'px';
+    });
+    window.addEventListener('mouseup', () => { dragging = false; });
+  })();
+
+  window.addEventListener('keydown', (e) => {
+    if (pipWindow.classList.contains('hidden')) return;
+    if (e.target && (e.target.tagName === 'INPUT' || e.target.tagName === 'SELECT')) return;
+    if (e.key === 'Escape') closePip();
+    if (e.key === 'ArrowLeft' && pipIndex > 0) openPipAt(pipIndex - 1);
+    if (e.key === 'ArrowRight' && pipIndex < pageFiles.length - 1) openPipAt(pipIndex + 1);
   });
 
   browseDestBtn.addEventListener('click', async () => {

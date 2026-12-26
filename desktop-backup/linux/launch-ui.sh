@@ -4,6 +4,7 @@ set -euo pipefail
 # Installed copy gets this set to the repo's desktop-backup/ directory by install.sh.
 DEFAULT_APP_DIR="__DESKTOP_BACKUP_DIR__"
 LOG_FILE="${XDG_CACHE_HOME:-$HOME/.cache}/phonebackup-usb.log"
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 
 show_error() {
     local msg="$1"
@@ -16,8 +17,26 @@ show_error() {
 
 APP_DIR="${DESKTOP_BACKUP_DIR:-$DEFAULT_APP_DIR}"
 COMPILED_BIN="$APP_DIR/build/desktop-backup"
+ICON_PATH="${XDG_DATA_HOME:-$HOME/.local/share}/icons/hicolor/scalable/apps/phonebackup-usb.svg"
+if [[ ! -f "$ICON_PATH" && -f "$APP_DIR/linux/phonebackup-usb.svg" ]]; then
+    ICON_PATH="$APP_DIR/linux/phonebackup-usb.svg"
+fi
 
-if [[ -x "$COMPILED_BIN" ]]; then
+DESKTOP_APP="$SCRIPT_DIR/desktop_app.py"
+if [[ ! -f "$DESKTOP_APP" && -f "$APP_DIR/linux/desktop_app.py" ]]; then
+    DESKTOP_APP="$APP_DIR/linux/desktop_app.py"
+fi
+
+has_webkit() {
+    python3 -c 'import gi; gi.require_version("Gtk", "3.0"); gi.require_version("WebKit2", "4.0")' >/dev/null 2>&1
+}
+
+mkdir -p "$(dirname "$LOG_FILE")"
+
+if [[ -x "$COMPILED_BIN" && -f "$DESKTOP_APP" ]] && has_webkit; then
+    CMD=(python3 "$DESKTOP_APP" --binary "$COMPILED_BIN" --icon "$ICON_PATH")
+elif [[ -x "$COMPILED_BIN" ]]; then
+    # Fallback to standalone browser app window if WebKit2GTK is unavailable.
     CMD=("$COMPILED_BIN" ui --open)
 else
     DART_BIN=""
@@ -36,7 +55,6 @@ else
     CMD=("$DART_BIN" run "$APP_DIR/bin/desktop_backup.dart" ui --open)
 fi
 
-mkdir -p "$(dirname "$LOG_FILE")"
 if command -v setsid >/dev/null 2>&1; then
     setsid -f "${CMD[@]}" >>"$LOG_FILE" 2>&1 </dev/null
 else

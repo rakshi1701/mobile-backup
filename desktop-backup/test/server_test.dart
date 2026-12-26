@@ -117,6 +117,49 @@ void main() {
     );
     expect(filesJson['total'], 1);
 
+    // Media streaming: rejects missing token and unknown paths.
+    final mediaNoTok = await _get(
+      base.replace(path: '/api/media', queryParameters: {'path': 'DCIM/a.jpg'}),
+    );
+    expect(mediaNoTok.statusCode, HttpStatus.forbidden);
+    await mediaNoTok.drain<void>();
+
+    final mediaBadPath = await _get(
+      base.replace(
+        path: '/api/media',
+        queryParameters: {'token': server.token, 'path': '../secret.txt'},
+      ),
+    );
+    expect(mediaBadPath.statusCode, HttpStatus.notFound);
+    await mediaBadPath.drain<void>();
+
+    // Media streaming: serves image with MIME type & nosniff.
+    final mediaOk = await _get(
+      base.replace(
+        path: '/api/media',
+        queryParameters: {'token': server.token, 'path': 'DCIM/a.jpg'},
+      ),
+    );
+    expect(mediaOk.statusCode, HttpStatus.ok);
+    expect(mediaOk.headers.contentType?.mimeType, 'image/jpeg');
+    expect(mediaOk.headers.value('x-content-type-options'), 'nosniff');
+    expect(await utf8.decoder.bind(mediaOk).join(), 'img');
+
+    // Media streaming: supports HTTP Range requests for video seeking.
+    final rangeClient = HttpClient();
+    final rangeReq = await rangeClient.getUrl(
+      base.replace(
+        path: '/api/media',
+        queryParameters: {'token': server.token, 'path': 'Movies/b.mp4'},
+      ),
+    );
+    rangeReq.headers.set(HttpHeaders.rangeHeader, 'bytes=0-1');
+    final rangeRes = await rangeReq.close();
+    expect(rangeRes.statusCode, HttpStatus.partialContent);
+    expect(rangeRes.headers.value('content-range'), 'bytes 0-1/3');
+    expect(await utf8.decoder.bind(rangeRes).join(), 'vi');
+    rangeClient.close();
+
     // Start backup of the 3 selected files (image + document + contacts).
     final bkRes = await _post(
       base.replace(path: '/api/backup'),

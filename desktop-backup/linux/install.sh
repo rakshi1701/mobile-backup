@@ -4,6 +4,7 @@ set -euo pipefail
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 APP_DIR="$(cd "$SCRIPT_DIR/.." && pwd)"
 SOURCE_LAUNCHER="$SCRIPT_DIR/launch-ui.sh"
+SOURCE_DESKTOP_APP="$SCRIPT_DIR/desktop_app.py"
 SOURCE_ICON="$SCRIPT_DIR/phonebackup-usb.svg"
 
 MODE="install"
@@ -15,8 +16,8 @@ Usage:
   install.sh [--install] [--data-home <path>]
   install.sh --uninstall [--data-home <path>]
 
-Installs the "Phone Backup (USB)" app launcher into Ubuntu's Applications menu
-(opens the local Web UI with no terminal, no sudo required).
+Installs the native "Phone Backup (USB)" Ubuntu app launcher into the
+Applications menu (GTK3 + WebKit2 window, no Chrome/terminal/sudo required).
 EOF
 }
 
@@ -37,11 +38,12 @@ ICON_DIR="$DATA_HOME/icons/hicolor/scalable/apps"
 SUPPORT_DIR="$DATA_HOME/phonebackup-usb"
 
 TARGET_LAUNCHER="$SUPPORT_DIR/launch-ui.sh"
+TARGET_DESKTOP_APP="$SUPPORT_DIR/desktop_app.py"
 TARGET_DESKTOP="$APPS_DIR/phonebackup-usb.desktop"
 TARGET_ICON="$ICON_DIR/phonebackup-usb.svg"
 
 if [[ "$MODE" == "uninstall" ]]; then
-    for f in "$TARGET_LAUNCHER" "$TARGET_DESKTOP" "$TARGET_ICON"; do
+    for f in "$TARGET_LAUNCHER" "$TARGET_DESKTOP_APP" "$TARGET_DESKTOP" "$TARGET_ICON"; do
         if [[ -f "$f" ]]; then
             rm -f "$f"
             echo "Removed: $f"
@@ -74,6 +76,8 @@ with open(dst, "w", encoding="utf-8") as f:
     f.write(content.replace(placeholder, escaped, 1))
 PY
 chmod +x "$TARGET_LAUNCHER"
+cp "$SOURCE_DESKTOP_APP" "$TARGET_DESKTOP_APP"
+chmod +x "$TARGET_DESKTOP_APP"
 cp "$SOURCE_ICON" "$TARGET_ICON"
 
 python3 - "$TARGET_DESKTOP" "$TARGET_LAUNCHER" "$TARGET_ICON" <<'PY'
@@ -89,12 +93,13 @@ def quote_exec(p: str) -> str:
 content = f"""[Desktop Entry]
 Type=Application
 Name=Phone Backup (USB)
-Comment=Scan connected Android phone over USB, separate Images/Videos/Documents, and back up safely
+Comment=Scan connected Android phone over USB, separate Images/Videos/Documents/Contacts, and back up safely
 Exec={quote_exec(launcher_path)}
 Icon={icon_path}
 Terminal=false
 Categories=Utility;FileTools;
-StartupNotify=false
+StartupNotify=true
+StartupWMClass=phonebackup-usb
 """
 with open(desktop_path, "w", encoding="utf-8") as f:
     f.write(content)
@@ -103,6 +108,7 @@ PY
 command -v update-desktop-database >/dev/null 2>&1 && update-desktop-database "$APPS_DIR" 2>/dev/null || true
 
 echo "Installed app launcher: $TARGET_DESKTOP"
+echo "Installed native wrapper: $TARGET_DESKTOP_APP"
 echo "Installed launcher helper: $TARGET_LAUNCHER"
 echo "Installed icon: $TARGET_ICON"
 echo ""

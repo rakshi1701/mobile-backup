@@ -124,6 +124,27 @@ class DesktopBackupServer {
       return;
     }
 
+    if (method == 'GET' && path == '/api/media') {
+      final qToken = request.uri.queryParameters['token'];
+      final hToken = request.headers.value('x-session-token');
+      if (qToken != _token && hToken != _token) {
+        await _sendJson(res, HttpStatus.forbidden, {'error': 'Invalid session token'});
+        return;
+      }
+      final relPath = request.uri.queryParameters['path'];
+      if (relPath == null || relPath.isEmpty) {
+        await _sendJson(res, HttpStatus.badRequest, {'error': 'Missing path.'});
+        return;
+      }
+      final fileInfo = _byRelPath[relPath];
+      if (fileInfo == null) {
+        await _sendJson(res, HttpStatus.notFound, {'error': 'File not in current scan.'});
+        return;
+      }
+      await _serveMedia(request, fileInfo, download: request.uri.queryParameters['download'] == '1');
+      return;
+    }
+
     if (request.headers.value('x-session-token') != _token) {
       await _sendJson(res, HttpStatus.forbidden, {'error': 'Invalid session token'});
       return;
@@ -582,6 +603,167 @@ class DesktopBackupServer {
     if (host == null || _server == null) return false;
     final p = _server!.port;
     return host == '127.0.0.1:$p' || host == 'localhost:$p';
+  }
+
+  Future<void> _serveMedia(
+    HttpRequest request,
+    ScannedFile fileInfo, {
+    required bool download,
+  }) async {
+    final res = request.response;
+    final file = File(fileInfo.fullPath);
+    if (!await file.exists()) {
+      await _sendJson(res, HttpStatus.notFound, {'error': 'File no longer accessible.'});
+      return;
+    }
+
+    int totalLength;
+    try {
+      totalLength = (await file.stat()).size;
+    } on FileSystemException catch (e) {
+      await _sendJson(res, HttpStatus.internalServerError, {'error': 'Cannot stat file: ${e.message}'});
+      return;
+    }
+
+    final mime = _mimeTypeFor(fileInfo.name);
+    res.headers.set(HttpHeaders.contentTypeHeader, mime);
+    res.headers.set(HttpHeaders.acceptRangesHeader, 'bytes');
+    res.headers.set('X-Content-Type-Options', 'nosniff');
+    res.headers.set('Cache-Control', 'no-store');
+    if (download || mime == 'application/octet-stream') {
+      final safeName = fileInfo.name.replaceAll('"', '_').replaceAll('\r', '').replaceAll('\n', '');
+      res.headers.set('Content-Disposition', 'attachment; filename="$safeName"');
+    } else if (mime == 'image/svg+xml' || mime.startsWith('text/')) {
+      res.headers.set('Content-Security-Policy', 'sandbox');
+    }
+
+    final rangeHeader = request.headers.value(HttpHeaders.rangeHeader);
+    var start = 0;
+    var end = totalLength - 1;
+    var isPartial = false;
+
+    if (rangeHeader != null && rangeHeader.startsWith('bytes=') && totalLength > 0) {
+      final spec = rangeHeader.substring('bytes='.length).split(',').first.trim();
+      final match = RegExp(r'^(\d*)-(\d*)$').firstMatch(spec);
+      if (match != null) {
+        final sStr = match.group(1)!;
+        final eStr = match.group(2)!;
+        if (sStr.isNotEmpty) {
+          start = int.parse(sStr);
+          end = eStr.isNotEmpty ? int.parse(eStr) : totalLength - 1;
+        } else if (eStr.isNotEmpty) {
+          final suffix = int.parse(eStr);
+          start = (totalLength - suffix).clamp(0, totalLength - 1);
+          end = totalLength - 1;
+        }
+        if (start >= totalLength || start > end) {
+          res.statusCode = HttpStatus.requestedRangeNotSatisfiable;
+          res.headers.set('Content-Range', 'bytes */$totalLength');
+          await res.close();
+          return;
+        }
+        end = end.clamp(start, totalLength - 1);
+        isPartial = true;
+      }
+    }
+
+    final contentLength = totalLength == 0 ? 0 : (end - start + 1);
+    res.statusCode = isPartial ? HttpStatus.partialContent : HttpStatus.ok;
+    res.contentLength = contentLength;
+    if (isPartial) {
+      res.headers.set('Content-Range', 'bytes $start-$end/$totalLength');
+    }
+
+    if (contentLength == 0) {
+      await res.close();
+      return;
+    }
+
+    try {
+      await res.addStream(file.openRead(start, end + 1));
+    } on HttpException {
+      // Client cancelled seek or closed player.
+    } on FileSystemException {
+      // Phone disconnected or file became unreadable mid-stream.
+    } finally {
+      try {
+        await res.close();
+      } catch (_) {}
+    }
+  }
+
+  static String _mimeTypeFor(String name) {
+    final dot = name.lastIndexOf('.');
+    if (dot < 0 || dot == name.length - 1) return 'application/octet-stream';
+    switch (name.substring(dot + 1).toLowerCase()) {
+      case 'jpg':
+      case 'jpeg':
+      case 'jfif':
+        return 'image/jpeg';
+      case 'png':
+        return 'image/png';
+      case 'gif':
+        return 'image/gif';
+      case 'webp':
+        return 'image/webp';
+      case 'bmp':
+        return 'image/bmp';
+      case 'svg':
+        return 'image/svg+xml';
+      case 'avif':
+        return 'image/avif';
+      case 'ico':
+        return 'image/x-icon';
+      case 'tif':
+      case 'tiff':
+        return 'image/tiff';
+      case 'heic':
+      case 'heif':
+        return 'image/heic';
+      case 'mp4':
+      case 'm4v':
+        return 'video/mp4';
+      case 'webm':
+        return 'video/webm';
+      case 'mov':
+        return 'video/quicktime';
+      case 'mkv':
+        return 'video/x-matroska';
+      case '3gp':
+      case '3gpp':
+        return 'video/3gpp';
+      case 'avi':
+        return 'video/x-msvideo';
+      case 'mp3':
+        return 'audio/mpeg';
+      case 'm4a':
+        return 'audio/mp4';
+      case 'aac':
+        return 'audio/aac';
+      case 'wav':
+        return 'audio/wav';
+      case 'ogg':
+      case 'opus':
+        return 'audio/ogg';
+      case 'flac':
+        return 'audio/flac';
+      case 'pdf':
+        return 'application/pdf';
+      case 'txt':
+      case 'md':
+      case 'log':
+      case 'csv':
+      case 'tsv':
+      case 'json':
+      case 'xml':
+      case 'yaml':
+      case 'yml':
+      case 'vcf':
+      case 'vcard':
+        return 'text/plain; charset=utf-8';
+      default:
+        return 'application/octet-stream';
+    }
   }
 
   Future<Map<String, dynamic>?> _readJsonBody(HttpRequest request) async {
