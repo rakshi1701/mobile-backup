@@ -4,8 +4,8 @@ A read-only Android phone backup toolkit designed to safely scan, categorize, pr
 
 ## What's Inside
 
-- **[`desktop-backup/`](desktop-backup/README.md)** — Native Ubuntu desktop app (GTK3 + WebKit2 window powered by a read-only Dart backend) for USB/MTP Android backups:
-  - Auto-detects mounted Android devices via GVFS MTP (`/run/user/<uid>/gvfs/mtp:*`)
+- **[`desktop-backup/`](desktop-backup/README.md)** — Native **Ubuntu** (GTK3 + WebKit2) and **Windows** (WebView2 `.exe` + WPD/MTP) desktop app powered by a read-only Dart backend for USB/MTP Android backups:
+  - Auto-detects mounted Android devices (Ubuntu GVFS MTP `/run/user/<uid>/gvfs/mtp:*`, Windows Portable Devices via `mtp_helper.exe`)
   - Strictly read-only scanning (skips hidden `.` folders and `Android/data` / `Android/obb` by default, with a toggle for hidden folders)
   - Separates files into **Images**, **Videos**, **Documents**, **Contacts** (`.vcf`/`.vcard`), **Audio**, and **Other**
   - **Grid / List view** with folder filtering, search, pagination, and bulk/individual selection
@@ -37,6 +37,15 @@ After building the binary (see **Build & Test** below):
 ./desktop-backup/linux/install.sh
 ```
 
+## Install `Phone Backup (USB)` on Windows (Standalone `.exe`)
+Download **`PhoneBackupUSB-Setup-0.1.0.exe`** from [GitHub Releases](https://github.com/rakshi1701/mobile-backup/releases) and run the installer (no Chrome, no terminal, no `git clone` required).
+
+- Runs in a native **WebView2** desktop window (built-in MP4/H.264 video and PDF viewer)
+- Accesses connected Android phones directly via **Windows Portable Devices (WPD / MTP)**
+- Uninstall anytime from **Windows Settings → Apps → Installed apps → Phone Backup (USB)**
+
+*(Built automatically for every `v*` tag via [`.github/workflows/release.yml`](.github/workflows/release.yml) — can also be triggered manually from GitHub Actions → **Run workflow**.)*
+
 ### Optional: Nautilus right-click verifier (`receiver/`)
 ```bash
 ./receiver/linux/install.sh
@@ -46,21 +55,23 @@ Restart Files (`nautilus -q`) once, then right-click any backup folder containin
 
 ## Uninstall
 
-- **If installed via `.deb` / `apt`:**
+- **Ubuntu (`.deb` / `apt`):**
   ```bash
   sudo apt remove phonebackup-usb
   ```
-- **If installed via local `desktop-backup` launcher script:**
+- **Windows (`.exe` installer):**
+  Open **Windows Settings → Apps → Installed apps → Phone Backup (USB) → Uninstall**.
+- **Local `desktop-backup` launcher script (Ubuntu):**
   ```bash
   ./desktop-backup/linux/install.sh --uninstall
   ```
-- **If installed via local `receiver` Nautilus script:**
+- **Local `receiver` Nautilus script (Ubuntu):**
   ```bash
   ./receiver/linux/install.sh --uninstall
   ```
 
 ## How to Use (`Phone Backup (USB)`)
-1. Connect your Android phone to Ubuntu via USB, unlock it, and grant **File Transfer (MTP)** permission.
+1. Connect your Android phone to Ubuntu or Windows via USB, unlock it, and grant **File Transfer (MTP)** permission.
 2. Open **Phone Backup (USB)** from the Applications menu.
 3. Click **Scan Phone**.
 4. Browse **Images**, **Videos**, **Documents**, **Contacts**, **Audio**, and **Other** in **Grid** or **List** view; click any item to preview or play it in the floating PiP popup.

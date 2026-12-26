@@ -5,6 +5,7 @@ import 'dart:io';
 import 'package:core/manifest.dart';
 import 'package:crypto/crypto.dart';
 import 'package:desktop_backup/scanner.dart';
+import 'package:desktop_backup/source_fs.dart';
 
 /// How files are laid out inside the chosen destination directory.
 enum BackupLayout {
@@ -104,10 +105,23 @@ class BackupResult {
   };
 }
 
-/// Returns available bytes at [dirPath] on Linux/macOS using `df -PB1`, or null
-/// if unavailable.
+/// Returns available bytes at [dirPath] on Linux/macOS/Windows, or null if
+/// unavailable.
 Future<int?> getAvailableBytes(String dirPath) async {
   try {
+    if (Platform.isWindows) {
+      final rootMatch = RegExp(r'^([A-Za-z]):').firstMatch(dirPath);
+      if (rootMatch == null) return null;
+      final drive = rootMatch.group(1)!.toUpperCase();
+      final result = await Process.run('powershell', [
+        '-NoProfile',
+        '-NonInteractive',
+        '-Command',
+        "(Get-PSDrive -Name '$drive').Free",
+      ]);
+      if (result.exitCode != 0) return null;
+      return int.tryParse((result.stdout as String).trim());
+    }
     final result = await Process.run('df', ['-PB1', dirPath]);
     if (result.exitCode != 0) return null;
     final lines = (result.stdout as String).trim().split('\n');
@@ -131,7 +145,9 @@ Future<BackupResult> runBackup({
   bool Function()? isCancelled,
   void Function(BackupProgress progress)? onProgress,
   Future<int?> Function(String path)? freeSpaceChecker,
+  SourceBackend? sourceBackend,
 }) async {
+  final activeSource = sourceBackend ?? createDefaultSourceBackend();
   if (files.isEmpty) {
     return BackupResult(
       destination: destination,
@@ -230,8 +246,8 @@ Future<BackupResult> runBackup({
     if (await targetFile.exists()) {
       try {
         final existingStat = await targetFile.stat();
-        final existingHash = await _hashFile(targetFile);
-        final sourceHash = await _hashFile(File(file.fullPath));
+        final existingHash = await _hashStream(targetFile.openRead());
+        final sourceHash = await _hashStream(activeSource.openRead(file.fullPath));
         if (existingStat.size == file.size && existingHash == sourceHash) {
           skipped++;
           bytesCopiedTotal += file.size;
@@ -257,7 +273,7 @@ Future<BackupResult> runBackup({
       await targetFile.parent.create(recursive: true);
 
       final copyHash = await _copyAndHash(
-        source: File(file.fullPath),
+        sourceStream: activeSource.openRead(file.fullPath),
         tempTarget: tempFile,
         onBytes: (copiedForFile) {
           onProgress?.call(
@@ -299,7 +315,7 @@ Future<BackupResult> runBackup({
             phase: 'verifying',
           ),
         );
-        final verifyHash = await _hashFile(tempFile);
+        final verifyHash = await _hashStream(tempFile.openRead());
         if (verifyHash != copyHash.sha256) {
           await _safeDelete(tempFile);
           failed.add(
@@ -407,7 +423,7 @@ class _CopyHashOutcome {
 }
 
 Future<_CopyHashOutcome?> _copyAndHash({
-  required File source,
+  required Stream<List<int>> sourceStream,
   required File tempTarget,
   required void Function(int bytes) onBytes,
   bool Function()? isCancelled,
@@ -423,7 +439,7 @@ Future<_CopyHashOutcome?> _copyAndHash({
   var written = 0;
   var lastReport = 0;
   try {
-    await for (final chunk in source.openRead()) {
+    await for (final chunk in sourceStream) {
       if (isCancelled?.call() == true) {
         sink.close();
         return null;
@@ -444,8 +460,8 @@ Future<_CopyHashOutcome?> _copyAndHash({
   }
 }
 
-Future<String> _hashFile(File file) async {
-  final digest = await sha256.bind(file.openRead()).first;
+Future<String> _hashStream(Stream<List<int>> stream) async {
+  final digest = await sha256.bind(stream).first;
   return digest.toString();
 }
 

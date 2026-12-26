@@ -1,0 +1,131 @@
+name: Release (Ubuntu .deb + Windows .exe)
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+    inputs:
+      version:
+        description: 'Version number (without leading v)'
+        required: false
+        default: '0.1.0'
+
+permissions:
+  contents: write
+
+jobs:
+  linux-deb:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: dart-lang/setup-dart@v1
+        with:
+          sdk: '3.7.2'
+
+      - name: Determine version
+        id: ver
+        run: |
+          if [[ "${{ github.ref }}" == refs/tags/v* ]]; then
+            echo "version=${GITHUB_REF_NAME#v}" >> "$GITHUB_OUTPUT"
+          else
+            echo "version=${{ github.event.inputs.version || '0.1.0' }}" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Test core, receiver, and desktop-backup
+        run: |
+          dart pub --directory=core get && (cd core && dart test)
+          dart pub --directory=receiver get && (cd receiver && dart analyze && dart test)
+          dart pub --directory=desktop-backup get && (cd desktop-backup && dart analyze && dart test)
+
+      - name: Compile Linux binary and build .deb
+        run: |
+          mkdir -p desktop-backup/build
+          dart compile exe desktop-backup/bin/desktop_backup.dart -o desktop-backup/build/desktop-backup
+          chmod +x desktop-backup/linux/build-deb.sh desktop-backup/linux/desktop_app.py desktop-backup/linux/launch-ui.sh desktop-backup/linux/install.sh
+          ./desktop-backup/linux/build-deb.sh "${{ steps.ver.outputs.version }}"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: linux-deb
+          path: desktop-backup/build/phonebackup-usb_*_amd64.deb
+
+  windows-exe:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: dart-lang/setup-dart@v1
+        with:
+          sdk: '3.7.2'
+
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '8.0.x'
+
+      - name: Determine version
+        id: ver
+        shell: pwsh
+        run: |
+          if ("${{ github.ref }}" -like "refs/tags/v*") {
+            $v = "${{ github.ref_name }}".TrimStart('v')
+          } else {
+            $v = "${{ github.event.inputs.version }}"
+            if ([string]::IsNullOrWhiteSpace($v)) { $v = "0.1.0" }
+          }
+          "version=$v" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
+
+      - name: Test and compile Dart backend (desktop-backup.exe)
+        shell: pwsh
+        run: |
+          dart pub --directory=desktop-backup get
+          Push-Location desktop-backup
+          dart analyze
+          dart test
+          New-Item -ItemType Directory -Force -Path windows\dist | Out-Null
+          dart compile exe bin\desktop_backup.dart -o windows\dist\desktop-backup.exe
+          Pop-Location
+
+      - name: Publish Windows WPD helper (mtp_helper.exe)
+        shell: pwsh
+        run: |
+          dotnet publish desktop-backup\windows\mtp_helper\mtp_helper.csproj `
+            -c Release -r win-x64 --self-contained true `
+            -o desktop-backup\windows\dist-helper
+          Copy-Item desktop-backup\windows\dist-helper\mtp_helper.exe desktop-backup\windows\dist\mtp_helper.exe -Force
+
+      - name: Publish WebView2 native shell (PhoneBackupUSB.exe)
+        shell: pwsh
+        run: |
+          dotnet publish desktop-backup\windows\PhoneBackupApp\PhoneBackupApp.csproj `
+            -c Release -r win-x64 --self-contained true `
+            -o desktop-backup\windows\dist
+
+      - name: Install Inno Setup and build installer
+        shell: pwsh
+        run: |
+          choco install innosetup --no-progress -y
+          & "C:\Program Files (x86)\Inno Setup 6\ISCC.exe" `
+            "/DAppVersion=${{ steps.ver.outputs.version }}" `
+            "desktop-backup\windows\installer.iss"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows-exe
+          path: desktop-backup/build/PhoneBackupUSB-Setup-*.exe
+
+  release:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: [linux-deb, windows-exe]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          merge-multiple: true
+          path: release-assets
+
+      - uses: softprops/action-gh-release@v2
+        with:
+          files: release-assets/*
+          generate_release_notes: true

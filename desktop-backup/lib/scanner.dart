@@ -1,6 +1,5 @@
-import 'dart:io';
-
 import 'package:desktop_backup/categories.dart';
+import 'package:desktop_backup/source_fs.dart';
 
 /// Detected Android device (or mounted storage source).
 class DetectedDevice {
@@ -72,77 +71,20 @@ class ScanSummary {
   });
 }
 
-/// Strictly read-only scanner for GVFS MTP Android mounts and local folders.
-/// Never writes, renames, or deletes any source file.
+/// Strictly read-only scanner for Linux GVFS MTP mounts, Windows WPD devices,
+/// and local folders. Never writes, renames, or deletes any source file.
 class DeviceScanner {
   final String? gvfsDirOverride;
+  final SourceBackend? _backendOverride;
 
-  const DeviceScanner({this.gvfsDirOverride});
+  const DeviceScanner({this.gvfsDirOverride, SourceBackend? backend})
+    : _backendOverride = backend;
 
-  Future<String?> _findGvfsDir() async {
-    if (gvfsDirOverride != null) {
-      return await Directory(gvfsDirOverride!).exists() ? gvfsDirOverride : null;
-    }
-    final xdgRuntime = Platform.environment['XDG_RUNTIME_DIR'];
-    if (xdgRuntime != null && xdgRuntime.isNotEmpty) {
-      final candidate = '$xdgRuntime/gvfs';
-      if (await Directory(candidate).exists()) return candidate;
-    }
-    if (Platform.isLinux) {
-      try {
-        final uidResult = await Process.run('id', ['-u']);
-        if (uidResult.exitCode == 0) {
-          final uid = (uidResult.stdout as String).trim();
-          final candidate = '/run/user/$uid/gvfs';
-          if (await Directory(candidate).exists()) return candidate;
-        }
-      } on ProcessException {
-        // Ignore if `id` is unavailable.
-      }
-    }
-    return null;
-  }
+  SourceBackend get backend =>
+      _backendOverride ?? createDefaultSourceBackend(gvfsDirOverride: gvfsDirOverride);
 
-  /// Lists mounted Android MTP devices under `/run/user/<uid>/gvfs`.
-  Future<List<DetectedDevice>> detectDevices() async {
-    final gvfsDir = await _findGvfsDir();
-    if (gvfsDir == null) return const [];
-
-    final devices = <DetectedDevice>[];
-    try {
-      await for (final entity in Directory(gvfsDir).list(followLinks: false)) {
-        final name = _basename(entity.path);
-        if (!name.startsWith('mtp:')) continue;
-
-        final storageRoots = <String>[];
-        try {
-          await for (final child in Directory(entity.path).list(followLinks: false)) {
-            final type = await FileSystemEntity.type(child.path, followLinks: false);
-            if (type == FileSystemEntityType.directory) {
-              storageRoots.add(_basename(child.path));
-            }
-          }
-        } on FileSystemException {
-          // Device may still be locked or awaiting "File Transfer" permission.
-        }
-        storageRoots.sort();
-
-        devices.add(
-          DetectedDevice(
-            id: name,
-            name: _friendlyMtpName(name),
-            rootPath: entity.path,
-            storageRoots: storageRoots,
-            isMtp: true,
-          ),
-        );
-      }
-    } on FileSystemException {
-      return const [];
-    }
-    devices.sort((a, b) => a.name.compareTo(b.name));
-    return devices;
-  }
+  /// Lists mounted Android MTP devices.
+  Future<List<DetectedDevice>> detectDevices() => backend.detectDevices();
 
   /// Walks [sourcePath] read-only and classifies every readable file.
   Future<ScanSummary> scan(
@@ -152,22 +94,12 @@ class DeviceScanner {
     bool Function()? isCancelled,
     void Function(int count, int bytes, String currentFolder)? onProgress,
   }) async {
-    final root = Directory(sourcePath);
-    if (!await root.exists()) {
-      return ScanSummary(
-        sourcePath: sourcePath,
-        files: const [],
-        unreadable: ['Source folder does not exist: $sourcePath'],
-      );
-    }
-
-    final normalizedRoot = sourcePath.endsWith('/') && sourcePath.length > 1
-        ? sourcePath.substring(0, sourcePath.length - 1)
-        : sourcePath;
+    final activeBackend = backend;
+    final normalizedRoot = _trimTrailingSep(sourcePath);
 
     final files = <ScannedFile>[];
     final unreadable = <String>[];
-    final pending = <String>[normalizedRoot];
+    final pending = <({String path, String relDir})>[(path: normalizedRoot, relDir: '')];
     var totalBytes = 0;
     var cancelled = false;
 
@@ -177,20 +109,18 @@ class DeviceScanner {
         break;
       }
 
-      final currentDir = pending.removeLast();
-      final relDir = _relativeFrom(normalizedRoot, currentDir);
-      onProgress?.call(files.length, totalBytes, relDir.isEmpty ? '/' : relDir);
+      final current = pending.removeLast();
+      onProgress?.call(files.length, totalBytes, current.relDir.isEmpty ? '/' : current.relDir);
 
-      List<FileSystemEntity> children;
+      List<SourceEntry> children;
       try {
-        children = await Directory(currentDir).list(followLinks: false).toList();
-      } on FileSystemException catch (e) {
-        unreadable.add('${relDir.isEmpty ? currentDir : relDir} (${e.message})');
+        children = await activeBackend.listDir(current.path);
+      } catch (e) {
+        unreadable.add('${current.relDir.isEmpty ? current.path : current.relDir} ($e)');
         continue;
       }
 
-      // Deterministic traversal order.
-      children.sort((a, b) => a.path.compareTo(b.path));
+      children.sort((a, b) => a.name.compareTo(b.name));
 
       for (final child in children) {
         if (isCancelled?.call() == true) {
@@ -198,53 +128,36 @@ class DeviceScanner {
           break;
         }
 
-        final name = _basename(child.path);
-        if (!includeHidden && name.startsWith('.')) {
+        if (!includeHidden && child.name.startsWith('.')) {
           continue;
         }
 
-        final relPath = _relativeFrom(normalizedRoot, child.path);
+        final relPath = current.relDir.isEmpty ? child.name : '${current.relDir}/${child.name}';
         if (skipAndroidSystemDirs && _isAndroidSystemDir(relPath)) {
           continue;
         }
 
-        FileSystemEntityType type;
-        try {
-          type = await FileSystemEntity.type(child.path, followLinks: false);
-        } on FileSystemException catch (e) {
-          unreadable.add('$relPath (${e.message})');
+        if (child.isDir) {
+          pending.add((path: child.path, relDir: relPath));
           continue;
         }
 
-        if (type == FileSystemEntityType.directory) {
-          pending.add(child.path);
-          continue;
-        }
-        if (type != FileSystemEntityType.file) {
-          continue;
-        }
-
-        try {
-          final stat = await child.stat();
-          final folder = _dirname(relPath);
-          final category = categorizePath(name);
-          files.add(
-            ScannedFile(
-              fullPath: child.path,
-              relativePath: relPath,
-              folder: folder,
-              name: name,
-              size: stat.size,
-              modifiedMs: stat.modified.millisecondsSinceEpoch,
-              category: category,
-            ),
-          );
-          totalBytes += stat.size;
-          if (files.length % 25 == 0) {
-            onProgress?.call(files.length, totalBytes, folder.isEmpty ? '/' : folder);
-          }
-        } on FileSystemException catch (e) {
-          unreadable.add('$relPath (${e.message})');
+        final folder = current.relDir;
+        final category = categorizePath(child.name);
+        files.add(
+          ScannedFile(
+            fullPath: child.path,
+            relativePath: relPath,
+            folder: folder,
+            name: child.name,
+            size: child.size,
+            modifiedMs: child.modifiedMs,
+            category: category,
+          ),
+        );
+        totalBytes += child.size;
+        if (files.length % 25 == 0) {
+          onProgress?.call(files.length, totalBytes, folder.isEmpty ? '/' : folder);
         }
       }
       if (cancelled) break;
@@ -271,46 +184,13 @@ class DeviceScanner {
     return false;
   }
 
-  static String _friendlyMtpName(String mountName) {
-    // Example: mtp:host=Android_Android_db2d971d -> Android (db2d971d)
-    final prefix = 'mtp:host=';
-    if (!mountName.startsWith(prefix)) return mountName;
-    final raw = mountName.substring(prefix.length);
-    final parts = raw.split('_').where((p) => p.isNotEmpty).toList();
-    if (parts.isEmpty) return 'Android Device';
-    final unique = <String>[];
-    for (final p in parts) {
-      if (unique.isEmpty || unique.last.toLowerCase() != p.toLowerCase()) {
-        unique.add(p);
-      }
+  static String _trimTrailingSep(String path) {
+    if (path.startsWith('mtp://')) return path;
+    if (path.length > 1 && (path.endsWith('/') || path.endsWith('\\'))) {
+      // Keep Windows drive root like `C:\`.
+      if (path.length == 3 && path[1] == ':') return path;
+      return path.substring(0, path.length - 1);
     }
-    if (unique.length >= 2) {
-      final serial = unique.last;
-      final label = unique.sublist(0, unique.length - 1).join(' ');
-      return '$label ($serial)';
-    }
-    return unique.first;
-  }
-
-  static String _basename(String path) {
-    final clean = path.endsWith('/') && path.length > 1
-        ? path.substring(0, path.length - 1)
-        : path;
-    final idx = clean.lastIndexOf('/');
-    return idx >= 0 ? clean.substring(idx + 1) : clean;
-  }
-
-  static String _dirname(String relPath) {
-    final idx = relPath.lastIndexOf('/');
-    return idx >= 0 ? relPath.substring(0, idx) : '';
-  }
-
-  static String _relativeFrom(String root, String fullPath) {
-    if (fullPath == root) return '';
-    final prefix = root.endsWith('/') ? root : '$root/';
-    if (fullPath.startsWith(prefix)) {
-      return fullPath.substring(prefix.length);
-    }
-    return fullPath;
+    return path;
   }
 }

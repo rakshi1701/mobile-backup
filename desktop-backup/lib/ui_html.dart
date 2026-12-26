@@ -927,7 +927,12 @@ const String kDesktopBackupHtml = r'''<!DOCTYPE html>
     noDeviceBanner.classList.add('hidden');
     for (const d of devices) {
       const targets = (d.storageRoots && d.storageRoots.length > 0)
-        ? d.storageRoots.map((s) => ({ label: d.name + ' — ' + s, path: d.rootPath + '/' + s }))
+        ? d.storageRoots.map((s) => ({
+            label: d.name + ' — ' + s,
+            path: d.rootPath.startsWith('mtp://')
+              ? (d.rootPath.endsWith('\\') ? d.rootPath + s : d.rootPath + '\\' + s)
+              : (d.rootPath + '/' + s),
+          }))
         : [{ label: d.name, path: d.rootPath }];
       for (const t of targets) {
         const btn = document.createElement('button');
@@ -950,7 +955,9 @@ const String kDesktopBackupHtml = r'''<!DOCTYPE html>
     if (!sourceInput.value && devices[0]) {
       const first = devices[0];
       sourceInput.value = (first.storageRoots && first.storageRoots.length > 0)
-        ? first.rootPath + '/' + first.storageRoots[0]
+        ? (first.rootPath.startsWith('mtp://')
+            ? (first.rootPath.endsWith('\\') ? first.rootPath + first.storageRoots[0] : first.rootPath + '\\' + first.storageRoots[0])
+            : (first.rootPath + '/' + first.storageRoots[0]))
         : first.rootPath;
       renderDevices(devices);
     }

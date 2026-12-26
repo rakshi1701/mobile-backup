@@ -6,6 +6,7 @@ import 'dart:math';
 import 'package:desktop_backup/backup_engine.dart';
 import 'package:desktop_backup/categories.dart';
 import 'package:desktop_backup/scanner.dart';
+import 'package:desktop_backup/source_fs.dart';
 import 'package:desktop_backup/ui_html.dart';
 
 typedef FolderPicker = Future<String?> Function(String title);
@@ -305,7 +306,7 @@ class DesktopBackupServer {
         return;
       }
       try {
-        final player = await _openExternally(fileInfo);
+        final player = await _openExternally(fileInfo, _scanner.backend);
         await _sendJson(res, HttpStatus.ok, {'opened': true, 'player': player});
       } catch (e) {
         await _sendJson(res, HttpStatus.internalServerError, {
@@ -400,6 +401,7 @@ class DesktopBackupServer {
           verifyAfterCopy: verifyAfterCopy,
           isCancelled: () => _backupCancelRequested,
           freeSpaceChecker: _freeSpaceChecker,
+          sourceBackend: _scanner.backend,
           onProgress: (p) {
             _backupProgress = p;
           },
@@ -640,17 +642,15 @@ class DesktopBackupServer {
     bool headOnly = false,
   }) async {
     final res = request.response;
-    final file = File(fileInfo.fullPath);
-    if (!await file.exists()) {
-      await _sendJson(res, HttpStatus.notFound, {'error': 'File no longer accessible.'});
-      return;
-    }
+    final activeBackend = _scanner.backend;
 
     int totalLength;
     try {
-      totalLength = (await file.stat()).size;
+      totalLength = fileInfo.fullPath.startsWith('mtp://')
+          ? fileInfo.size
+          : await activeBackend.statSize(fileInfo.fullPath);
     } on FileSystemException catch (e) {
-      await _sendJson(res, HttpStatus.internalServerError, {'error': 'Cannot stat file: ${e.message}'});
+      await _sendJson(res, HttpStatus.notFound, {'error': 'File no longer accessible: ${e.message}'});
       return;
     }
 
@@ -719,7 +719,7 @@ class DesktopBackupServer {
     }
 
     try {
-      await res.addStream(file.openRead(start, end + 1));
+      await res.addStream(activeBackend.openRead(fileInfo.fullPath, start, end + 1));
     } on HttpException {
       // Client cancelled seek or closed player.
     } on FileSystemException {
@@ -731,35 +731,53 @@ class DesktopBackupServer {
     }
   }
 
-  static Future<String> _openExternally(ScannedFile fileInfo) async {
-    final fullPath = fileInfo.fullPath;
-    if (!await File(fullPath).exists()) {
-      throw FileSystemException('File not found', fullPath);
+  static Future<String> _openExternally(
+    ScannedFile fileInfo,
+    SourceBackend backend,
+  ) async {
+    var openPath = fileInfo.fullPath;
+    if (openPath.startsWith('mtp://')) {
+      // Copy a read-only preview into system temp so Windows apps can open it.
+      final tempDir = await Directory.systemTemp.createTemp('phonebackup_preview_');
+      final safeName = fileInfo.name.replaceAll(RegExp(r'[\\/:*?"<>|]'), '_');
+      final previewFile = File('${tempDir.path}${Platform.pathSeparator}$safeName');
+      final raf = await previewFile.open(mode: FileMode.write);
+      try {
+        await for (final chunk in backend.openRead(openPath)) {
+          await raf.writeFrom(chunk);
+        }
+      } finally {
+        await raf.close();
+      }
+      openPath = previewFile.path;
+    } else if (!await File(openPath).exists()) {
+      throw FileSystemException('File not found', openPath);
     }
+
     if (Platform.isLinux) {
       if (fileInfo.category == FileCategory.videos ||
           fileInfo.category == FileCategory.audio) {
         for (final player in const ['vlc', 'mpv', 'totem']) {
           final bin = await _which(player);
           if (bin != null) {
-            await Process.start(bin, [fullPath], mode: ProcessStartMode.detached);
+            await Process.start(bin, [openPath], mode: ProcessStartMode.detached);
             return player;
           }
         }
       }
       if (await _which('gio') != null) {
-        await Process.start('gio', ['open', fullPath], mode: ProcessStartMode.detached);
+        await Process.start('gio', ['open', openPath], mode: ProcessStartMode.detached);
         return 'gio';
       }
-      await Process.start('xdg-open', [fullPath], mode: ProcessStartMode.detached);
+      await Process.start('xdg-open', [openPath], mode: ProcessStartMode.detached);
       return 'xdg-open';
     }
     if (Platform.isMacOS) {
-      await Process.start('open', [fullPath], mode: ProcessStartMode.detached);
+      await Process.start('open', [openPath], mode: ProcessStartMode.detached);
       return 'open';
     }
     if (Platform.isWindows) {
-      await Process.start('cmd', ['/c', 'start', '', fullPath], mode: ProcessStartMode.detached);
+      await Process.start('cmd', ['/c', 'start', '', openPath], mode: ProcessStartMode.detached);
       return 'start';
     }
     throw UnsupportedError('External viewer not supported on this OS.');
@@ -893,6 +911,32 @@ class DesktopBackupServer {
         (result.stderr as String).trim(),
         result.exitCode,
       );
+    }
+    if (Platform.isWindows) {
+      final escapedTitle = title.replaceAll("'", "''");
+      final script =
+          "Add-Type -AssemblyName System.Windows.Forms; "
+          "\$d = New-Object System.Windows.Forms.FolderBrowserDialog; "
+          "\$d.Description = '$escapedTitle'; "
+          "\$d.ShowNewFolderButton = \$true; "
+          "if (\$d.ShowDialog() -eq [System.Windows.Forms.DialogResult]::OK) { Write-Output \$d.SelectedPath }";
+      final result = await Process.run('powershell', [
+        '-NoProfile',
+        '-STA',
+        '-NonInteractive',
+        '-Command',
+        script,
+      ]);
+      if (result.exitCode != 0) {
+        throw ProcessException(
+          'powershell',
+          const ['FolderBrowserDialog'],
+          (result.stderr as String).trim(),
+          result.exitCode,
+        );
+      }
+      final picked = (result.stdout as String).trim();
+      return picked.isEmpty ? null : picked;
     }
     throw UnsupportedError('Folder picker is not implemented on this OS yet.');
   }
