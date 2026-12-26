@@ -158,7 +158,28 @@ void main() {
     expect(rangeRes.statusCode, HttpStatus.partialContent);
     expect(rangeRes.headers.value('content-range'), 'bytes 0-1/3');
     expect(await utf8.decoder.bind(rangeRes).join(), 'vi');
+
+    // HEAD /api/media returns headers with empty body.
+    final headReq = await rangeClient.headUrl(
+      base.replace(
+        path: '/api/media',
+        queryParameters: {'token': server.token, 'path': 'Movies/b.mp4'},
+      ),
+    );
+    final headRes = await headReq.close();
+    expect(headRes.statusCode, HttpStatus.ok);
+    expect(headRes.contentLength, 3);
+    expect(await headRes.toList(), isEmpty);
     rangeClient.close();
+
+    // open-external rejects unknown paths.
+    final extBad = await _post(
+      base.replace(path: '/api/open-external'),
+      token: server.token,
+      body: {'path': '../outside.mp4'},
+    );
+    expect(extBad.statusCode, HttpStatus.notFound);
+    await extBad.drain<void>();
 
     // Start backup of the 3 selected files (image + document + contacts).
     final bkRes = await _post(

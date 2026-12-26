@@ -46,8 +46,13 @@ class PhoneBackupWindow:
         self.webview = WebKit2.WebView.new_with_context(context)
         settings = self.webview.get_settings()
         settings.set_enable_javascript(True)
+        settings.set_enable_media(True)
         settings.set_enable_media_stream(False)
         settings.set_enable_developer_extras(False)
+        if hasattr(settings, "set_media_playback_allows_inline"):
+            settings.set_media_playback_allows_inline(True)
+        if hasattr(settings, "set_media_playback_requires_user_gesture"):
+            settings.set_media_playback_requires_user_gesture(False)
 
         self.webview.connect("decide-policy", self._on_decide_policy)
         self.webview.connect("close", lambda _v: self._request_close())

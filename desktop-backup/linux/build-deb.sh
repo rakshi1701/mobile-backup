@@ -77,7 +77,8 @@ Section: utils
 Priority: optional
 Architecture: ${ARCH}
 Maintainer: Rakshith <rakshith@local>
-Depends: python3, python3-gi, gir1.2-gtk-3.0, gir1.2-webkit2-4.0, zenity, coreutils
+Depends: python3, python3-gi, gir1.2-gtk-3.0, gir1.2-webkit2-4.0, gstreamer1.0-plugins-good, gstreamer1.0-plugins-bad, gstreamer1.0-plugins-ugly, gstreamer1.0-libav, zenity, coreutils
+Recommends: vlc
 Description: Native Ubuntu backup app for USB-connected Android phones
  Scans mounted Android MTP devices strictly read-only, separates files into
  Images, Videos, Documents, Contacts (.vcf/.vcard), Audio, and Other, provides

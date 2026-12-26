@@ -124,7 +124,7 @@ class DesktopBackupServer {
       return;
     }
 
-    if (method == 'GET' && path == '/api/media') {
+    if ((method == 'GET' || method == 'HEAD') && path == '/api/media') {
       final qToken = request.uri.queryParameters['token'];
       final hToken = request.headers.value('x-session-token');
       if (qToken != _token && hToken != _token) {
@@ -141,7 +141,12 @@ class DesktopBackupServer {
         await _sendJson(res, HttpStatus.notFound, {'error': 'File not in current scan.'});
         return;
       }
-      await _serveMedia(request, fileInfo, download: request.uri.queryParameters['download'] == '1');
+      await _serveMedia(
+        request,
+        fileInfo,
+        download: request.uri.queryParameters['download'] == '1',
+        headOnly: method == 'HEAD',
+      );
       return;
     }
 
@@ -284,6 +289,29 @@ class DesktopBackupServer {
     if (method == 'POST' && path == '/api/backup/cancel') {
       _backupCancelRequested = true;
       await _sendJson(res, HttpStatus.ok, {'cancelling': true});
+      return;
+    }
+
+    if (method == 'POST' && path == '/api/open-external') {
+      final body = await _readJsonBody(request);
+      final relPath = body?['path'];
+      if (relPath is! String || relPath.isEmpty) {
+        await _sendJson(res, HttpStatus.badRequest, {'error': 'Missing path.'});
+        return;
+      }
+      final fileInfo = _byRelPath[relPath];
+      if (fileInfo == null) {
+        await _sendJson(res, HttpStatus.notFound, {'error': 'File not in current scan.'});
+        return;
+      }
+      try {
+        final player = await _openExternally(fileInfo);
+        await _sendJson(res, HttpStatus.ok, {'opened': true, 'player': player});
+      } catch (e) {
+        await _sendJson(res, HttpStatus.internalServerError, {
+          'error': 'Could not open file externally: $e',
+        });
+      }
       return;
     }
 
@@ -609,6 +637,7 @@ class DesktopBackupServer {
     HttpRequest request,
     ScannedFile fileInfo, {
     required bool download,
+    bool headOnly = false,
   }) async {
     final res = request.response;
     final file = File(fileInfo.fullPath);
@@ -637,6 +666,10 @@ class DesktopBackupServer {
       res.headers.set('Content-Security-Policy', 'sandbox');
     }
 
+    // Cap open-ended streaming ranges (e.g. `bytes=0-`) so a single HTTP request
+    // never monopolizes the slow USB/MTP bus and blocks seeks or closing.
+    const maxMediaChunk = 2 * 1024 * 1024;
+    final isStreamMedia = mime.startsWith('video/') || mime.startsWith('audio/');
     final rangeHeader = request.headers.value(HttpHeaders.rangeHeader);
     var start = 0;
     var end = totalLength - 1;
@@ -650,7 +683,13 @@ class DesktopBackupServer {
         final eStr = match.group(2)!;
         if (sStr.isNotEmpty) {
           start = int.parse(sStr);
-          end = eStr.isNotEmpty ? int.parse(eStr) : totalLength - 1;
+          if (eStr.isNotEmpty) {
+            end = int.parse(eStr);
+          } else if (isStreamMedia && !download) {
+            end = (start + maxMediaChunk - 1).clamp(start, totalLength - 1);
+          } else {
+            end = totalLength - 1;
+          }
         } else if (eStr.isNotEmpty) {
           final suffix = int.parse(eStr);
           start = (totalLength - suffix).clamp(0, totalLength - 1);
@@ -674,7 +713,7 @@ class DesktopBackupServer {
       res.headers.set('Content-Range', 'bytes $start-$end/$totalLength');
     }
 
-    if (contentLength == 0) {
+    if (headOnly || contentLength == 0) {
       await res.close();
       return;
     }
@@ -690,6 +729,40 @@ class DesktopBackupServer {
         await res.close();
       } catch (_) {}
     }
+  }
+
+  static Future<String> _openExternally(ScannedFile fileInfo) async {
+    final fullPath = fileInfo.fullPath;
+    if (!await File(fullPath).exists()) {
+      throw FileSystemException('File not found', fullPath);
+    }
+    if (Platform.isLinux) {
+      if (fileInfo.category == FileCategory.videos ||
+          fileInfo.category == FileCategory.audio) {
+        for (final player in const ['vlc', 'mpv', 'totem']) {
+          final bin = await _which(player);
+          if (bin != null) {
+            await Process.start(bin, [fullPath], mode: ProcessStartMode.detached);
+            return player;
+          }
+        }
+      }
+      if (await _which('gio') != null) {
+        await Process.start('gio', ['open', fullPath], mode: ProcessStartMode.detached);
+        return 'gio';
+      }
+      await Process.start('xdg-open', [fullPath], mode: ProcessStartMode.detached);
+      return 'xdg-open';
+    }
+    if (Platform.isMacOS) {
+      await Process.start('open', [fullPath], mode: ProcessStartMode.detached);
+      return 'open';
+    }
+    if (Platform.isWindows) {
+      await Process.start('cmd', ['/c', 'start', '', fullPath], mode: ProcessStartMode.detached);
+      return 'start';
+    }
+    throw UnsupportedError('External viewer not supported on this OS.');
   }
 
   static String _mimeTypeFor(String name) {

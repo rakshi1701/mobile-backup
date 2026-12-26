@@ -405,6 +405,22 @@ const String kDesktopBackupHtml = r'''<!DOCTYPE html>
     cursor: move;
     user-select: none;
     flex-shrink: 0;
+    position: relative;
+    z-index: 5;
+  }
+  .pip-loading {
+    position: absolute;
+    inset: 0;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 8px;
+    background: rgba(11, 15, 20, 0.72);
+    color: #fff;
+    font-size: 13px;
+    pointer-events: none;
+    z-index: 2;
   }
   .pip-title {
     flex: 1;
@@ -776,6 +792,7 @@ const String kDesktopBackupHtml = r'''<!DOCTYPE html>
       <div class="row" style="gap:6px;">
         <button id="pipPrevBtn" type="button">&larr; Prev</button>
         <button id="pipNextBtn" type="button">Next &rarr;</button>
+        <button id="pipOpenExtBtn" type="button" title="Open in VLC / default Ubuntu app">Open in App</button>
         <a id="pipDownloadLink" href="#" style="text-decoration:none;"><button type="button">Download</button></a>
       </div>
     </div>
@@ -800,6 +817,7 @@ const String kDesktopBackupHtml = r'''<!DOCTYPE html>
   let pageFiles = [];
   let pipIndex = -1;
   let activeVideoEl = null;
+  let pipLoadTimer = null;
   let currentState = null;
 
   const $ = (id) => document.getElementById(id);
@@ -842,6 +860,7 @@ const String kDesktopBackupHtml = r'''<!DOCTYPE html>
   const pipNativeBtn = $('pipNativeBtn');
   const pipExpandBtn = $('pipExpandBtn');
   const pipCloseBtn = $('pipCloseBtn');
+  const pipOpenExtBtn = $('pipOpenExtBtn');
   const pipDownloadLink = $('pipDownloadLink');
 
   const backupCard = $('backupCard');
@@ -1133,28 +1152,54 @@ const String kDesktopBackupHtml = r'''<!DOCTYPE html>
     'jpg', 'jpeg', 'jfif', 'png', 'gif', 'webp', 'bmp', 'svg', 'avif', 'ico',
   ]);
 
+  function clearPipTimer() {
+    if (pipLoadTimer) {
+      clearTimeout(pipLoadTimer);
+      pipLoadTimer = null;
+    }
+  }
+
   function stopActiveVideo() {
-    if (activeVideoEl) {
+    clearPipTimer();
+    const el = activeVideoEl;
+    activeVideoEl = null;
+    if (el) {
       try {
-        activeVideoEl.pause();
-        activeVideoEl.removeAttribute('src');
-        activeVideoEl.load();
+        el.onerror = null;
+        el.onloadeddata = null;
+        el.oncanplay = null;
+        el.pause();
+        el.removeAttribute('src');
+        // Remove asynchronously without calling blocking .load() on a stalled MTP stream.
+        if (el.parentNode) el.parentNode.removeChild(el);
       } catch (_) {}
-      activeVideoEl = null;
     }
   }
 
   function closePip() {
+    // Hide immediately so the window always closes instantly, even if a stream is stalled.
+    pipIndex = -1;
+    pipWindow.classList.add('hidden');
     stopActiveVideo();
     pipBody.innerHTML = '';
-    pipWindow.classList.add('hidden');
-    pipIndex = -1;
+  }
+
+  async function openExternal(f) {
+    try {
+      await api('/api/open-external', {
+        method: 'POST',
+        body: JSON.stringify({ path: f.relativePath }),
+      });
+    } catch (err) {
+      showPipFallback(f, 'Could not open externally: ' + err.message);
+    }
   }
 
   async function openPipAt(idx) {
     if (idx < 0 || idx >= pageFiles.length) return;
     stopActiveVideo();
     pipIndex = idx;
+    const myIdx = idx;
     const f = pageFiles[idx];
     const ext = fileExt(f.name);
     const url = mediaUrl(f.relativePath, false);
@@ -1174,20 +1219,54 @@ const String kDesktopBackupHtml = r'''<!DOCTYPE html>
       const img = document.createElement('img');
       img.src = url;
       img.alt = f.name;
-      img.onerror = () => showPipFallback(f, 'Browser could not decode this image format.');
+      img.onerror = () => {
+        if (pipIndex === myIdx) showPipFallback(f, 'Could not preview this image format here.');
+      };
       pipBody.appendChild(img);
     } else if (f.category === 'videos') {
+      const loading = document.createElement('div');
+      loading.className = 'pip-loading';
+      loading.textContent = 'Loading video… (click Open in App if slow)';
+
       const video = document.createElement('video');
       video.controls = true;
-      video.autoplay = true;
       video.playsInline = true;
+      video.preload = 'metadata';
+      video.autoplay = true;
+
+      const clearLoading = () => {
+        clearPipTimer();
+        if (loading.parentNode) loading.parentNode.removeChild(loading);
+      };
+
+      video.onloadeddata = clearLoading;
+      video.oncanplay = clearLoading;
+      video.onerror = () => {
+        if (pipIndex !== myIdx) return;
+        clearPipTimer();
+        showPipFallback(
+          f,
+          'This video could not play inside the app window (WebKit2 may be missing the gstreamer1.0-libav codec for this format). Click Open in App to play it in VLC / Videos.'
+        );
+      };
+
+      pipLoadTimer = setTimeout(() => {
+        if (pipIndex !== myIdx) return;
+        if (video.readyState < 2) {
+          stopActiveVideo();
+          showPipFallback(
+            f,
+            'Video is taking too long to load over USB/MTP or its codec is missing in WebKit2. Click Open in App to play it in VLC / Videos.'
+          );
+        }
+      }, 10000);
+
       video.src = url;
-      video.onerror = () => showPipFallback(f, 'Browser cannot play this video codec directly — use Download to play in VLC.');
       activeVideoEl = video;
       if (document.pictureInPictureEnabled) {
         pipNativeBtn.classList.remove('hidden');
       }
-      pipBody.appendChild(video);
+      pipBody.append(video, loading);
     } else if (f.category === 'audio') {
       const wrap = document.createElement('div');
       wrap.className = 'pip-audio-wrap';
@@ -1199,7 +1278,11 @@ const String kDesktopBackupHtml = r'''<!DOCTYPE html>
       name.textContent = f.name;
       const audio = document.createElement('audio');
       audio.controls = true;
+      audio.preload = 'metadata';
       audio.autoplay = true;
+      audio.onerror = () => {
+        if (pipIndex === myIdx) showPipFallback(f, 'Could not play audio here — click Open in App.');
+      };
       audio.src = url;
       activeVideoEl = audio;
       wrap.append(icon, name, audio);
@@ -1217,20 +1300,20 @@ const String kDesktopBackupHtml = r'''<!DOCTYPE html>
         const res = await fetch(url, { headers: { 'X-Session-Token': TOKEN } });
         if (!res.ok) throw new Error('HTTP ' + res.status);
         const text = await res.text();
-        if (pipIndex === idx) {
+        if (pipIndex === myIdx) {
           pre.textContent = text.length > 200000
             ? text.substring(0, 200000) + '\n\n… (preview truncated at 200 KB — click Download for full file)'
             : text;
         }
       } catch (err) {
-        if (pipIndex === idx) {
+        if (pipIndex === myIdx) {
           pre.textContent = 'Could not load text preview: ' + err.message;
         }
       }
     } else {
       showPipFallback(
         f,
-        'Preview for .' + ext + ' files is not built into the browser. Click Download to open it in your desktop viewer.'
+        'Preview for .' + ext + ' files is not built into the app window. Click Open in App or Download.'
       );
     }
   }
@@ -1245,14 +1328,22 @@ const String kDesktopBackupHtml = r'''<!DOCTYPE html>
     badge.textContent = fileExt(f.name);
     const p = document.createElement('p');
     p.textContent = message;
+    const actions = document.createElement('div');
+    actions.className = 'row';
+    actions.style.justifyContent = 'center';
+    const openBtn = document.createElement('button');
+    openBtn.type = 'button';
+    openBtn.className = 'primary';
+    openBtn.textContent = 'Open in App';
+    openBtn.addEventListener('click', () => openExternal(f));
     const link = document.createElement('a');
     link.href = mediaUrl(f.relativePath, true);
     const btn = document.createElement('button');
     btn.type = 'button';
-    btn.className = 'primary';
-    btn.textContent = 'Download / Open';
+    btn.textContent = 'Download';
     link.appendChild(btn);
-    box.append(badge, p, link);
+    actions.append(openBtn, link);
+    box.append(badge, p, actions);
     pipBody.appendChild(box);
   }
 
@@ -1627,7 +1718,14 @@ const String kDesktopBackupHtml = r'''<!DOCTYPE html>
     loadFiles();
   });
 
-  pipCloseBtn.addEventListener('click', closePip);
+  pipCloseBtn.addEventListener('click', (e) => {
+    e.stopPropagation();
+    closePip();
+  });
+  pipOpenExtBtn.addEventListener('click', () => {
+    if (pipIndex < 0 || pipIndex >= pageFiles.length) return;
+    openExternal(pageFiles[pipIndex]);
+  });
   pipPrevBtn.addEventListener('click', () => openPipAt(pipIndex - 1));
   pipNextBtn.addEventListener('click', () => openPipAt(pipIndex + 1));
   pipSelectChk.addEventListener('change', async () => {

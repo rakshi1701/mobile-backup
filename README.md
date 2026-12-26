@@ -19,7 +19,7 @@ A read-only Android phone backup toolkit designed to safely scan, categorize, pr
 ## Install `Phone Backup (USB)` on Ubuntu
 
 ### Option 1: Install via `.deb` / `apt` (no `git clone` required)
-Download the `.deb` package from [GitHub Releases](https://github.com/rakshi1701/mobile-backup/releases) and install it with `apt` (automatically installs `python3`, `python3-gi`, `gir1.2-gtk-3.0`, `gir1.2-webkit2-4.0`, and `zenity`):
+Download the `.deb` package from [GitHub Releases](https://github.com/rakshi1701/mobile-backup/releases) and install it with `apt` (automatically installs GTK3, WebKit2, GStreamer video codecs including `gstreamer1.0-libav`, and `zenity`):
 
 ```bash
 curl -LO https://github.com/rakshi1701/mobile-backup/releases/download/v0.1.0/phonebackup-usb_0.1.0_amd64.deb
