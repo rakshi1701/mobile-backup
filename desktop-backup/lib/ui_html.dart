@@ -188,9 +188,39 @@ const String kDesktopBackupHtml = r'''<!DOCTYPE html>
     width: 100%;
     white-space: normal;
   }
-  .device-btn.active {
+  .device-card {
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    background: var(--subtle);
+    display: flex;
+    align-items: stretch;
+    overflow: hidden;
+  }
+  .device-card.active {
     border-color: var(--accent);
     background: var(--accent-soft);
+  }
+  .device-card .device-btn {
+    border: none;
+    border-radius: 0;
+    background: transparent;
+    flex: 1;
+    min-width: 0;
+  }
+  .device-disconnect {
+    border: none;
+    border-left: 1px solid var(--border);
+    border-radius: 0;
+    background: transparent;
+    color: var(--fail-text);
+    font-size: 12px;
+    font-weight: 600;
+    padding: 0 12px;
+    cursor: pointer;
+  }
+  .device-disconnect:hover:not(:disabled) {
+    background: var(--fail-bg);
+    opacity: 1;
   }
   .device-name { font-weight: 700; font-size: 14px; }
   .device-sub { font-size: 12px; color: var(--muted); word-break: break-all; }
@@ -541,8 +571,23 @@ const String kDesktopBackupHtml = r'''<!DOCTYPE html>
   }
   .pager button { padding: 4px 10px; font-size: 12px; }
   .check-label { display: inline-flex; align-items: center; gap: 7px; font-size: 13px; color: var(--muted); cursor: pointer; }
-  .progress-wrap { margin-top: 14px; }
-  .bar-bg { height: 10px; background: var(--subtle); border-radius: 999px; overflow: hidden; }
+  .progress-wrap {
+    margin-top: 16px;
+    padding: 12px 14px;
+    border-radius: 10px;
+    border: 1px solid var(--border);
+    background: var(--subtle);
+  }
+  .progress-head {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 12px;
+    font-size: 13px;
+    font-weight: 600;
+    margin-bottom: 8px;
+  }
+  .bar-bg { height: 14px; background: var(--card); border: 1px solid var(--border); border-radius: 999px; overflow: hidden; }
   .bar-fill { height: 100%; width: 0%; background: var(--accent); transition: width 0.15s ease; }
   .bar-fill.indeterminate { width: 35%; animation: slide 1.2s infinite ease-in-out; }
   @keyframes slide {
@@ -666,6 +711,7 @@ const String kDesktopBackupHtml = r'''<!DOCTYPE html>
     </div>
 
     <div id="scanError" class="banner fail hidden" role="alert"></div>
+    <div id="deviceNotice" class="banner ok hidden" role="status"></div>
     <div id="scanProgress" class="progress-wrap hidden" aria-live="polite">
       <div class="bar-bg"><div class="bar-fill indeterminate"></div></div>
       <div class="progress-meta">
@@ -696,6 +742,22 @@ const String kDesktopBackupHtml = r'''<!DOCTYPE html>
       <div class="file-panel">
         <div class="file-toolbar">
           <input id="searchInput" type="text" placeholder="Filter filenames in this category…" autocomplete="off">
+          <select id="extFilterSelect" title="Filter by file format" style="flex:0 0 auto; padding:6px 8px; font-size:12px;">
+            <option value="">All formats</option>
+          </select>
+          <select id="selectedFilterSelect" title="Filter by selection status" style="flex:0 0 auto; padding:6px 8px; font-size:12px;">
+            <option value="all">All items</option>
+            <option value="yes">Selected only</option>
+            <option value="no">Unselected only</option>
+          </select>
+          <select id="sortSelect" title="Sort files" style="flex:0 0 auto; padding:6px 8px; font-size:12px;">
+            <option value="name_asc">Name (A → Z)</option>
+            <option value="name_desc">Name (Z → A)</option>
+            <option value="date_desc">Newest first</option>
+            <option value="date_asc">Oldest first</option>
+            <option value="size_desc">Largest first</option>
+            <option value="size_asc">Smallest first</option>
+          </select>
           <div class="view-toggle" role="group" aria-label="View mode">
             <button id="gridViewBtn" class="active" type="button">Grid</button>
             <button id="listViewBtn" type="button">List</button>
@@ -761,6 +823,10 @@ const String kDesktopBackupHtml = r'''<!DOCTYPE html>
 
     <div id="backupError" class="banner fail hidden" role="alert"></div>
     <div id="backupProgress" class="progress-wrap hidden" aria-live="polite">
+      <div class="progress-head">
+        <span id="backupPhaseLabel">Preparing backup&hellip;</span>
+        <span id="backupPercentLabel">0%</span>
+      </div>
       <div class="bar-bg"><div id="backupBarFill" class="bar-fill"></div></div>
       <div class="progress-meta">
         <span id="backupProgressPath" class="progress-path">Preparing&hellip;</span>
@@ -807,17 +873,23 @@ const String kDesktopBackupHtml = r'''<!DOCTYPE html>
   const PAGE_SIZE_LIST = 100;
 
   let pollTimer = null;
+  let lastSourceKey = null;
   let lastScanSeq = -1;
   let lastBackupSeq = -1;
   let activeCategory = 'images';
   let activeFolder = null; // null = all folders in category
   let searchQuery = '';
+  let extFilter = '';
+  let selectedFilter = 'all';
+  let sortMode = 'name_asc';
   let pageOffset = 0;
   let viewMode = 'grid';
   let pageFiles = [];
   let pipIndex = -1;
   let activeVideoEl = null;
   let pipLoadTimer = null;
+  let backupStartMs = 0;
+  let wasBackupRunning = false;
   let currentState = null;
 
   const $ = (id) => document.getElementById(id);
@@ -830,6 +902,7 @@ const String kDesktopBackupHtml = r'''<!DOCTYPE html>
   const refreshDevicesBtn = $('refreshDevicesBtn');
   const browseSourceBtn = $('browseSourceBtn');
   const scanError = $('scanError');
+  const deviceNotice = $('deviceNotice');
   const scanProgress = $('scanProgress');
   const scanProgressPath = $('scanProgressPath');
   const scanProgressCount = $('scanProgressCount');
@@ -840,6 +913,9 @@ const String kDesktopBackupHtml = r'''<!DOCTYPE html>
   const categoryGrid = $('categoryGrid');
   const folderPanel = $('folderPanel');
   const searchInput = $('searchInput');
+  const extFilterSelect = $('extFilterSelect');
+  const selectedFilterSelect = $('selectedFilterSelect');
+  const sortSelect = $('sortSelect');
   const gridViewBtn = $('gridViewBtn');
   const listViewBtn = $('listViewBtn');
   const mediaGrid = $('mediaGrid');
@@ -873,6 +949,8 @@ const String kDesktopBackupHtml = r'''<!DOCTYPE html>
   const freeSpaceLabel = $('freeSpaceLabel');
   const backupError = $('backupError');
   const backupProgress = $('backupProgress');
+  const backupPhaseLabel = $('backupPhaseLabel');
+  const backupPercentLabel = $('backupPercentLabel');
   const backupBarFill = $('backupBarFill');
   const backupProgressPath = $('backupProgressPath');
   const backupProgressCount = $('backupProgressCount');
@@ -918,7 +996,7 @@ const String kDesktopBackupHtml = r'''<!DOCTYPE html>
     return data;
   }
 
-  function renderDevices(devices) {
+  function renderDevices(devices, scannedSources, busy) {
     devicesList.innerHTML = '';
     if (!devices || devices.length === 0) {
       noDeviceBanner.classList.remove('hidden');
@@ -935,31 +1013,116 @@ const String kDesktopBackupHtml = r'''<!DOCTYPE html>
           }))
         : [{ label: d.name, path: d.rootPath }];
       for (const t of targets) {
+        const card = document.createElement('div');
+        card.className = 'device-card' + (sourceInput.value === t.path ? ' active' : '');
+
         const btn = document.createElement('button');
         btn.type = 'button';
-        btn.className = 'device-btn' + (sourceInput.value === t.path ? ' active' : '');
+        btn.disabled = Boolean(busy);
+        btn.className = 'device-btn';
+        const cached = scannedSources && scannedSources[t.path];
         const name = document.createElement('span');
         name.className = 'device-name';
-        name.textContent = t.label;
+        name.textContent = cached
+          ? (t.label + '  ·  Scanned (' + cached.fileCount + ' files)')
+          : t.label;
         const sub = document.createElement('span');
         sub.className = 'device-sub';
         sub.textContent = t.path;
         btn.append(name, sub);
-        btn.addEventListener('click', () => {
-          sourceInput.value = t.path;
-          renderDevices(devices);
+        btn.addEventListener('click', () => activateSource(t.path));
+
+        const discBtn = document.createElement('button');
+        discBtn.type = 'button';
+        discBtn.disabled = Boolean(busy);
+        discBtn.className = 'device-disconnect';
+        discBtn.title = 'Safely disconnect and clear cached scan for ' + d.name;
+        discBtn.textContent = 'Disconnect';
+        discBtn.addEventListener('click', (e) => {
+          e.stopPropagation();
+          disconnectDevice(d);
         });
-        devicesList.appendChild(btn);
+
+        card.append(btn, discBtn);
+        devicesList.appendChild(card);
       }
     }
     if (!sourceInput.value && devices[0]) {
       const first = devices[0];
-      sourceInput.value = (first.storageRoots && first.storageRoots.length > 0)
+      const firstPath = (first.storageRoots && first.storageRoots.length > 0)
         ? (first.rootPath.startsWith('mtp://')
             ? (first.rootPath.endsWith('\\') ? first.rootPath + first.storageRoots[0] : first.rootPath + '\\' + first.storageRoots[0])
             : (first.rootPath + '/' + first.storageRoots[0]))
         : first.rootPath;
-      renderDevices(devices);
+      sourceInput.value = firstPath;
+      renderDevices(devices, scannedSources, busy);
+    }
+  }
+
+  async function disconnectDevice(device) {
+    showBanner(scanError, 'fail', '');
+    showBanner(deviceNotice, 'ok', '');
+    closePip();
+    try {
+      const data = await api('/api/devices/disconnect', {
+        method: 'POST',
+        body: JSON.stringify({ deviceId: device.id, rootPath: device.rootPath }),
+      });
+      if (data.state) {
+        if (!data.state.activeSourcePath) {
+          sourceInput.value = '';
+        }
+        applyState(data.state);
+      }
+      if (data.warning) {
+        showBanner(
+          deviceNotice,
+          'warn',
+          'Cleared ' + device.name + ' from app.',
+          data.warning + ' Close any file manager/player using the phone before unplugging.'
+        );
+      } else if (data.unmounted) {
+        showBanner(
+          deviceNotice,
+          'ok',
+          device.name + ' disconnected safely.',
+          'You can unplug the USB cable now.'
+        );
+      } else {
+        showBanner(
+          deviceNotice,
+          'ok',
+          device.name + ' removed from app.',
+          'Cached scan cleared. You can safely unplug or reconnect the device.'
+        );
+      }
+    } catch (err) {
+      showBanner(scanError, 'fail', err.message);
+    }
+  }
+
+  async function activateSource(path) {
+    if (!path) return;
+    showBanner(scanError, 'fail', '');
+    showBanner(deviceNotice, 'ok', '');
+    closePip();
+    sourceInput.value = path;
+    activeFolder = null;
+    searchQuery = '';
+    searchInput.value = '';
+    extFilter = '';
+    extFilterSelect.value = '';
+    selectedFilter = 'all';
+    selectedFilterSelect.value = 'all';
+    pageOffset = 0;
+    try {
+      const state = await api('/api/source/activate', {
+        method: 'POST',
+        body: JSON.stringify({ sourcePath: path }),
+      });
+      applyState(state);
+    } catch (err) {
+      showBanner(scanError, 'fail', err.message);
     }
   }
 
@@ -998,6 +1161,7 @@ const String kDesktopBackupHtml = r'''<!DOCTYPE html>
       card.addEventListener('click', () => {
         activeCategory = c.id;
         activeFolder = null;
+        extFilter = '';
         pageOffset = 0;
         renderCategories(categories);
         loadFoldersAndFiles();
@@ -1425,14 +1589,38 @@ const String kDesktopBackupHtml = r'''<!DOCTYPE html>
     const limit = pageSize();
     const qs = new URLSearchParams({
       category: activeCategory,
+      sort: sortMode,
+      selected: selectedFilter,
       offset: String(pageOffset),
       limit: String(limit),
     });
     if (activeFolder !== null) qs.set('folder', activeFolder);
     if (searchQuery) qs.set('query', searchQuery);
+    if (extFilter) qs.set('ext', extFilter);
 
     const data = await api('/api/files?' + qs.toString());
     pageFiles = data.files || [];
+
+    // Populate format dropdown with actual extensions present in this category/folder.
+    const exts = data.extensions || [];
+    const prevExt = extFilter;
+    extFilterSelect.innerHTML = '';
+    const allOpt = document.createElement('option');
+    allOpt.value = '';
+    allOpt.textContent = 'All formats';
+    extFilterSelect.appendChild(allOpt);
+    let foundPrev = prevExt === '';
+    for (const item of exts) {
+      const opt = document.createElement('option');
+      opt.value = item.ext;
+      opt.textContent = '.' + item.ext.toUpperCase() + ' (' + item.count + ')';
+      if (item.ext === prevExt) foundPrev = true;
+      extFilterSelect.appendChild(opt);
+    }
+    if (!foundPrev) {
+      extFilter = '';
+    }
+    extFilterSelect.value = extFilter;
 
     gridViewBtn.classList.toggle('active', viewMode === 'grid');
     listViewBtn.classList.toggle('active', viewMode === 'list');
@@ -1518,10 +1706,13 @@ const String kDesktopBackupHtml = r'''<!DOCTYPE html>
 
   function applyState(state) {
     currentState = state;
-    renderDevices(state.devices || []);
-
     const busyScan = Boolean(state.scanRunning);
     const busyBackup = Boolean(state.backupRunning);
+
+    if (state.activeSourcePath) {
+      sourceInput.value = state.activeSourcePath;
+    }
+    renderDevices(state.devices || [], state.scannedSources || {}, busyScan || busyBackup);
 
     scanBtn.disabled = busyScan || busyBackup;
     browseSourceBtn.disabled = busyScan || busyBackup;
@@ -1539,17 +1730,48 @@ const String kDesktopBackupHtml = r'''<!DOCTYPE html>
     cancelBackupBtn.classList.toggle('hidden', !busyBackup);
     backupProgress.classList.toggle('hidden', !busyBackup);
     if (busyBackup) {
-      const bp = state.backupProgress;
-      const pct = bp.totalBytes > 0
-        ? Math.min(100, Math.round((bp.bytesCopied / bp.totalBytes) * 100))
+      if (!wasBackupRunning) {
+        backupStartMs = Date.now();
+        backupProgress.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+      }
+      const bp = state.backupProgress || {};
+      const totalBytes = bp.totalBytes || 0;
+      const bytesCopied = bp.bytesCopied || 0;
+      const pct = totalBytes > 0
+        ? Math.min(100, Math.round((bytesCopied / totalBytes) * 100))
         : (bp.totalFiles > 0 ? Math.round((bp.currentFile / bp.totalFiles) * 100) : 0);
-      backupBarFill.style.width = pct + '%';
-      const label = bp.phase === 'verifying' ? 'Verifying: '
-        : bp.phase === 'manifest' ? 'Writing: '
-        : 'Copying: ';
-      backupProgressPath.textContent = label + (bp.currentPath || '');
+
+      const phaseMap = {
+        preparing: 'Preparing backup…',
+        checking: 'Checking existing file…',
+        copying: 'Backing up files…',
+        verifying: 'Verifying SHA-256…',
+        manifest: 'Writing manifest.json…',
+      };
+      backupPhaseLabel.textContent = phaseMap[bp.phase] || 'Backing up…';
+      backupPercentLabel.textContent = pct + '%';
+
+      const showIndeterminate = pct === 0 || bp.phase === 'preparing' || bp.phase === 'manifest';
+      backupBarFill.classList.toggle('indeterminate', showIndeterminate);
+      backupBarFill.style.width = showIndeterminate ? '' : (pct + '%');
+
+      const elapsedSec = Math.max(0.5, (Date.now() - (backupStartMs || Date.now())) / 1000);
+      const speedText = bytesCopied > 0 ? (' · ' + fmtBytes(bytesCopied / elapsedSec) + '/s') : '';
+      backupProgressPath.textContent = bp.currentPath || 'Preparing…';
       backupProgressCount.textContent =
-        bp.currentFile + '/' + bp.totalFiles + ' · ' + fmtBytes(bp.bytesCopied) + ' / ' + fmtBytes(bp.totalBytes);
+        (bp.currentFile || 0) + '/' + (bp.totalFiles || 0) +
+        ' files · ' + fmtBytes(bytesCopied) + ' / ' + fmtBytes(totalBytes) + speedText;
+    } else {
+      backupBarFill.classList.remove('indeterminate');
+    }
+    wasBackupRunning = busyBackup;
+
+    const sourceChanged = state.activeSourcePath !== lastSourceKey;
+    if (sourceChanged) {
+      lastSourceKey = state.activeSourcePath;
+      lastScanSeq = -1;
+      lastBackupSeq = -1;
+      backupResultWrap.classList.add('hidden');
     }
 
     if (state.hasScan) {
@@ -1559,7 +1781,7 @@ const String kDesktopBackupHtml = r'''<!DOCTYPE html>
       selectionSummaryText.textContent =
         state.selectedCount + ' file(s) selected (' + fmtBytes(state.selectedBytes) + ')';
 
-      if (state.scanSeq !== lastScanSeq && !busyScan) {
+      if ((state.scanSeq !== lastScanSeq || sourceChanged) && !busyScan) {
         lastScanSeq = state.scanSeq;
         const unreadableCount = (state.scanUnreadable || []).length;
         const cancelledNote = state.scanCancelled ? ' (scan cancelled early)' : '';
@@ -1577,11 +1799,20 @@ const String kDesktopBackupHtml = r'''<!DOCTYPE html>
         pageOffset = 0;
         loadFoldersAndFiles();
       }
+    } else {
+      selectCard.classList.add('hidden');
+      backupCard.classList.add('hidden');
+      showBanner(scanSummaryBanner, 'ok', '');
+      scanUnreadableWrap.innerHTML = '';
+      backupResultWrap.classList.add('hidden');
+      if (sourceChanged) closePip();
     }
 
-    if (state.backupResult && state.backupSeq !== lastBackupSeq && !busyBackup) {
+    if (state.backupResult && (state.backupSeq !== lastBackupSeq || sourceChanged) && !busyBackup) {
       lastBackupSeq = state.backupSeq;
       renderBackupResult(state.backupResult);
+    } else if (!state.backupResult) {
+      backupResultWrap.classList.add('hidden');
     }
 
     if (busyScan || busyBackup) {
@@ -1646,7 +1877,7 @@ const String kDesktopBackupHtml = r'''<!DOCTYPE html>
         body: JSON.stringify({ title: 'Select Android Device or Source Folder' }),
       });
       if (data.path) {
-        sourceInput.value = data.path;
+        await activateSource(data.path);
       }
     } catch (err) {
       showBanner(scanError, 'fail', err.message);
@@ -1699,6 +1930,24 @@ const String kDesktopBackupHtml = r'''<!DOCTYPE html>
       pageOffset = 0;
       loadFiles();
     }, 200);
+  });
+
+  extFilterSelect.addEventListener('change', () => {
+    extFilter = extFilterSelect.value;
+    pageOffset = 0;
+    loadFiles();
+  });
+
+  selectedFilterSelect.addEventListener('change', () => {
+    selectedFilter = selectedFilterSelect.value;
+    pageOffset = 0;
+    loadFiles();
+  });
+
+  sortSelect.addEventListener('change', () => {
+    sortMode = sortSelect.value;
+    pageOffset = 0;
+    loadFiles();
   });
 
   gridViewBtn.addEventListener('click', () => {

@@ -11,6 +11,24 @@ import 'package:desktop_backup/ui_html.dart';
 
 typedef FolderPicker = Future<String?> Function(String title);
 
+class _DeviceSession {
+  final String sourcePath;
+  final ScanSummary scan;
+  final Map<String, ScannedFile> byRelPath;
+  final Set<String> selectedPaths;
+  final int scanSeq;
+  BackupResult? backupResult;
+  int backupSeq = 0;
+
+  _DeviceSession({
+    required this.sourcePath,
+    required this.scan,
+    required this.byRelPath,
+    required this.selectedPaths,
+    required this.scanSeq,
+  });
+}
+
 /// Localhost-only HTTP server powering the Phone Backup (USB/MTP) Web UI.
 class DesktopBackupServer {
   final DeviceScanner _scanner;
@@ -22,20 +40,20 @@ class DesktopBackupServer {
   final Completer<void> _closed = Completer<void>();
 
   List<DetectedDevice> _devices = const [];
+  final Map<String, _DeviceSession> _sessions = {};
+  String? _activeSourcePath;
 
   bool _scanRunning = false;
   bool _scanCancelRequested = false;
+  String? _scanTargetPath;
   int _scanProgressCount = 0;
   int _scanProgressBytes = 0;
   String _scanProgressFolder = '';
-  ScanSummary? _scan;
-  int _scanSeq = 0;
-
-  final Map<String, ScannedFile> _byRelPath = {};
-  final Set<String> _selectedPaths = {};
+  int _nextScanSeq = 0;
 
   bool _backupRunning = false;
   bool _backupCancelRequested = false;
+  String? _backupTargetSourcePath;
   BackupProgress _backupProgress = const BackupProgress(
     currentFile: 0,
     totalFiles: 0,
@@ -44,8 +62,10 @@ class DesktopBackupServer {
     currentPath: '',
     phase: 'copying',
   );
-  BackupResult? _backupResult;
-  int _backupSeq = 0;
+  int _nextBackupSeq = 0;
+
+  _DeviceSession? get _activeSession =>
+      _activeSourcePath == null ? null : _sessions[_activeSourcePath!];
 
   DesktopBackupServer({
     DeviceScanner? scanner,
@@ -137,7 +157,7 @@ class DesktopBackupServer {
         await _sendJson(res, HttpStatus.badRequest, {'error': 'Missing path.'});
         return;
       }
-      final fileInfo = _byRelPath[relPath];
+      final fileInfo = _activeSession?.byRelPath[relPath];
       if (fileInfo == null) {
         await _sendJson(res, HttpStatus.notFound, {'error': 'File not in current scan.'});
         return;
@@ -163,9 +183,107 @@ class DesktopBackupServer {
 
     if (method == 'POST' && path == '/api/devices/refresh') {
       _devices = await _scanner.detectDevices();
+      _pruneDisconnectedSessions();
       await _sendJson(res, HttpStatus.ok, {
         'devices': [for (final d in _devices) d.toJson()],
       });
+      return;
+    }
+
+    if (method == 'POST' && path == '/api/devices/disconnect') {
+      if (_scanRunning || _backupRunning) {
+        await _sendJson(res, HttpStatus.conflict, {
+          'error': 'Wait for the current scan or backup to finish before disconnecting.',
+        });
+        return;
+      }
+      final body = await _readJsonBody(request);
+      final deviceId = body?['deviceId'] as String?;
+      final rootPath = body?['rootPath'] as String?;
+      if ((deviceId == null || deviceId.isEmpty) &&
+          (rootPath == null || rootPath.isEmpty)) {
+        await _sendJson(res, HttpStatus.badRequest, {'error': 'Missing deviceId or rootPath.'});
+        return;
+      }
+
+      DetectedDevice? target;
+      for (final d in _devices) {
+        if ((deviceId != null && d.id == deviceId) ||
+            (rootPath != null && d.rootPath == rootPath)) {
+          target = d;
+          break;
+        }
+      }
+
+      var unmounted = false;
+      String? unmountWarning;
+      final unmountPath = target?.rootPath ?? rootPath;
+      if (Platform.isLinux &&
+          unmountPath != null &&
+          (unmountPath.contains('/mtp:') || unmountPath.contains('/gvfs/'))) {
+        final gio = await _which('gio');
+        if (gio != null) {
+          final result = await Process.run(gio, ['mount', '-u', unmountPath]);
+          if (result.exitCode == 0) {
+            unmounted = true;
+          } else {
+            final err = (result.stderr as String).trim();
+            unmountWarning = err.isEmpty ? 'Could not unmount device (it may be busy).' : err;
+          }
+        } else {
+          unmountWarning = '`gio` is not available to unmount automatically.';
+        }
+      }
+
+      // Drop cached sessions for this device.
+      final removeKeys = <String>[];
+      for (final key in _sessions.keys) {
+        final matchesDevice = target != null
+            ? _sourceBelongsToDevice(key, target)
+            : (unmountPath != null &&
+                (key == _normalizeSourcePath(unmountPath) ||
+                    key.startsWith('${_normalizeSourcePath(unmountPath)}/')));
+        if (matchesDevice) {
+          removeKeys.add(key);
+        }
+      }
+      for (final key in removeKeys) {
+        _sessions.remove(key);
+        if (_activeSourcePath == key) {
+          _activeSourcePath = _sessions.isNotEmpty ? _sessions.keys.first : null;
+        }
+      }
+
+      _devices = await _scanner.detectDevices();
+      _pruneDisconnectedSessions();
+
+      await _sendJson(res, HttpStatus.ok, {
+        'disconnected': true,
+        'unmounted': unmounted,
+        'warning': unmountWarning,
+        'clearedSessions': removeKeys.length,
+        'state': _stateJson(),
+      });
+      return;
+    }
+
+    if (method == 'POST' && path == '/api/source/activate') {
+      if (_scanRunning || _backupRunning) {
+        await _sendJson(res, HttpStatus.conflict, {
+          'error': 'Wait for the current operation to finish before switching devices.',
+        });
+        return;
+      }
+      final body = await _readJsonBody(request);
+      final sourcePath = body?['sourcePath'];
+      if (sourcePath is! String || sourcePath.trim().isEmpty) {
+        await _sendJson(res, HttpStatus.badRequest, {'error': 'Missing sourcePath.'});
+        return;
+      }
+      _devices = await _scanner.detectDevices();
+      _pruneDisconnectedSessions();
+      _activeSourcePath = _normalizeSourcePath(sourcePath.trim());
+      await _sendJson(res, HttpStatus.ok, _stateJson());
       return;
     }
 
@@ -242,10 +360,17 @@ class DesktopBackupServer {
       }
       final folder = request.uri.queryParameters['folder'];
       final query = (request.uri.queryParameters['query'] ?? '').toLowerCase();
+      final ext = (request.uri.queryParameters['ext'] ?? '').toLowerCase().trim();
+      final sort = request.uri.queryParameters['sort'] ?? 'name_asc';
+      final selectedFilter = request.uri.queryParameters['selected'] ?? 'all';
       final offset = int.tryParse(request.uri.queryParameters['offset'] ?? '0') ?? 0;
       final limit = (int.tryParse(request.uri.queryParameters['limit'] ?? '100') ?? 100)
           .clamp(1, 500);
-      await _sendJson(res, HttpStatus.ok, _filesJson(category, folder, query, offset, limit));
+      await _sendJson(
+        res,
+        HttpStatus.ok,
+        _filesJson(category, folder, query, ext, sort, selectedFilter, offset, limit),
+      );
       return;
     }
 
@@ -270,7 +395,8 @@ class DesktopBackupServer {
         await _sendJson(res, HttpStatus.conflict, {'error': 'An operation is already running.'});
         return;
       }
-      if (_selectedPaths.isEmpty) {
+      final session = _activeSession;
+      if (session == null || session.selectedPaths.isEmpty) {
         await _sendJson(res, HttpStatus.badRequest, {'error': 'Select at least one file first.'});
         return;
       }
@@ -282,7 +408,7 @@ class DesktopBackupServer {
       }
       final layout = BackupLayout.fromId(body?['layout'] as String?);
       final verify = body?['verifyAfterCopy'] != false;
-      _startBackup(dest.trim(), layout: layout, verifyAfterCopy: verify);
+      _startBackup(session, dest.trim(), layout: layout, verifyAfterCopy: verify);
       await _sendJson(res, HttpStatus.accepted, {'started': true});
       return;
     }
@@ -300,7 +426,7 @@ class DesktopBackupServer {
         await _sendJson(res, HttpStatus.badRequest, {'error': 'Missing path.'});
         return;
       }
-      final fileInfo = _byRelPath[relPath];
+      final fileInfo = _activeSession?.byRelPath[relPath];
       if (fileInfo == null) {
         await _sendJson(res, HttpStatus.notFound, {'error': 'File not in current scan.'});
         return;
@@ -326,6 +452,9 @@ class DesktopBackupServer {
   }
 
   void _startScan(String sourcePath, {required bool includeHidden}) {
+    final normalized = _normalizeSourcePath(sourcePath);
+    _activeSourcePath = normalized;
+    _scanTargetPath = normalized;
     _scanRunning = true;
     _scanCancelRequested = false;
     _scanProgressCount = 0;
@@ -334,8 +463,11 @@ class DesktopBackupServer {
 
     unawaited(() async {
       try {
+        _devices = await _scanner.detectDevices();
+        _pruneDisconnectedSessions(keepPath: normalized);
+
         final summary = await _scanner.scan(
-          sourcePath,
+          normalized,
           includeHidden: includeHidden,
           isCancelled: () => _scanCancelRequested,
           onProgress: (count, bytes, folder) {
@@ -344,45 +476,59 @@ class DesktopBackupServer {
             _scanProgressFolder = folder;
           },
         );
-        _scan = summary;
-        _byRelPath.clear();
-        _selectedPaths.clear();
+        final byRelPath = <String, ScannedFile>{};
+        final selected = <String>{};
         for (final f in summary.files) {
-          _byRelPath[f.relativePath] = f;
+          byRelPath[f.relativePath] = f;
           // Pre-select main categories: Images, Videos, Documents, Contacts.
           if (f.category == FileCategory.images ||
               f.category == FileCategory.videos ||
               f.category == FileCategory.documents ||
               f.category == FileCategory.contacts) {
-            _selectedPaths.add(f.relativePath);
+            selected.add(f.relativePath);
           }
         }
-      } catch (e) {
-        _scan = ScanSummary(
-          sourcePath: sourcePath,
-          files: const [],
-          unreadable: ['Unexpected scan error: $e'],
+        _nextScanSeq++;
+        _sessions[normalized] = _DeviceSession(
+          sourcePath: normalized,
+          scan: summary,
+          byRelPath: byRelPath,
+          selectedPaths: selected,
+          scanSeq: _nextScanSeq,
         );
-        _byRelPath.clear();
-        _selectedPaths.clear();
+      } catch (e) {
+        _nextScanSeq++;
+        _sessions[normalized] = _DeviceSession(
+          sourcePath: normalized,
+          scan: ScanSummary(
+            sourcePath: normalized,
+            files: const [],
+            unreadable: ['Unexpected scan error: $e'],
+          ),
+          byRelPath: {},
+          selectedPaths: {},
+          scanSeq: _nextScanSeq,
+        );
       } finally {
-        _scanSeq++;
+        _scanTargetPath = null;
         _scanRunning = false;
       }
     }());
   }
 
   void _startBackup(
+    _DeviceSession session,
     String destination, {
     required BackupLayout layout,
     required bool verifyAfterCopy,
   }) {
     final chosen = [
-      for (final f in (_scan?.files ?? const <ScannedFile>[]))
-        if (_selectedPaths.contains(f.relativePath)) f,
+      for (final f in session.scan.files)
+        if (session.selectedPaths.contains(f.relativePath)) f,
     ];
     _backupRunning = true;
     _backupCancelRequested = false;
+    _backupTargetSourcePath = session.sourcePath;
     _backupProgress = BackupProgress(
       currentFile: 0,
       totalFiles: chosen.length,
@@ -394,7 +540,7 @@ class DesktopBackupServer {
 
     unawaited(() async {
       try {
-        _backupResult = await runBackup(
+        session.backupResult = await runBackup(
           files: chosen,
           destination: destination,
           layout: layout,
@@ -407,40 +553,45 @@ class DesktopBackupServer {
           },
         );
       } catch (e) {
-        _backupResult = BackupResult(
+        session.backupResult = BackupResult(
           destination: destination,
           totalSelected: chosen.length,
           fatalError: 'Unexpected backup error: $e',
         );
       } finally {
-        _backupSeq++;
+        _nextBackupSeq++;
+        session.backupSeq = _nextBackupSeq;
+        _backupTargetSourcePath = null;
         _backupRunning = false;
       }
     }());
   }
 
   bool _applySelection(Map<String, dynamic> body) {
+    final session = _activeSession;
+    if (session == null) return false;
     final action = body['action'];
-    final files = _scan?.files ?? const <ScannedFile>[];
+    final files = session.scan.files;
+    final selectedPaths = session.selectedPaths;
 
     if (action == 'all') {
       final selected = body['selected'] == true;
       if (selected) {
-        _selectedPaths.addAll(_byRelPath.keys);
+        selectedPaths.addAll(session.byRelPath.keys);
       } else {
-        _selectedPaths.clear();
+        selectedPaths.clear();
       }
       return true;
     }
 
     if (action == 'main') {
-      _selectedPaths.clear();
+      selectedPaths.clear();
       for (final f in files) {
         if (f.category == FileCategory.images ||
             f.category == FileCategory.videos ||
             f.category == FileCategory.documents ||
             f.category == FileCategory.contacts) {
-          _selectedPaths.add(f.relativePath);
+          selectedPaths.add(f.relativePath);
         }
       }
       return true;
@@ -453,9 +604,9 @@ class DesktopBackupServer {
       for (final f in files) {
         if (f.category != category) continue;
         if (selected) {
-          _selectedPaths.add(f.relativePath);
+          selectedPaths.add(f.relativePath);
         } else {
-          _selectedPaths.remove(f.relativePath);
+          selectedPaths.remove(f.relativePath);
         }
       }
       return true;
@@ -469,9 +620,9 @@ class DesktopBackupServer {
       for (final f in files) {
         if (f.category != category || f.folder != folder) continue;
         if (selected) {
-          _selectedPaths.add(f.relativePath);
+          selectedPaths.add(f.relativePath);
         } else {
-          _selectedPaths.remove(f.relativePath);
+          selectedPaths.remove(f.relativePath);
         }
       }
       return true;
@@ -482,11 +633,11 @@ class DesktopBackupServer {
       if (paths is! List) return false;
       final selected = body['selected'] == true;
       for (final p in paths) {
-        if (p is String && _byRelPath.containsKey(p)) {
+        if (p is String && session.byRelPath.containsKey(p)) {
           if (selected) {
-            _selectedPaths.add(p);
+            selectedPaths.add(p);
           } else {
-            _selectedPaths.remove(p);
+            selectedPaths.remove(p);
           }
         }
       }
@@ -496,8 +647,49 @@ class DesktopBackupServer {
     return false;
   }
 
+  /// Drops cached sessions for MTP devices that are no longer connected.
+  /// Manual local folder sessions are left intact.
+  void _pruneDisconnectedSessions({String? keepPath}) {
+    final toRemove = <String>[];
+    for (final sourcePath in _sessions.keys) {
+      if (sourcePath == keepPath || sourcePath == _backupTargetSourcePath) continue;
+      final isMtpSession = sourcePath.startsWith('mtp://') || sourcePath.contains('/mtp:');
+      if (!isMtpSession) continue;
+      final stillConnected = _devices.any((d) => _sourceBelongsToDevice(sourcePath, d));
+      if (!stillConnected) {
+        toRemove.add(sourcePath);
+      }
+    }
+    for (final key in toRemove) {
+      _sessions.remove(key);
+      if (_activeSourcePath == key) {
+        _activeSourcePath = _sessions.isNotEmpty ? _sessions.keys.first : null;
+      }
+    }
+  }
+
+  static bool _sourceBelongsToDevice(String sourcePath, DetectedDevice device) {
+    if (device.rootPath.startsWith('mtp://')) {
+      final prefix = 'mtp://${device.id}|';
+      return sourcePath.startsWith(prefix);
+    }
+    final root = _normalizeSourcePath(device.rootPath);
+    return sourcePath == root || sourcePath.startsWith('$root/');
+  }
+
+  static String _normalizeSourcePath(String path) {
+    if (path.startsWith('mtp://')) return path;
+    if (path.length > 1 && (path.endsWith('/') || path.endsWith('\\'))) {
+      if (path.length == 3 && path[1] == ':') return path;
+      return path.substring(0, path.length - 1);
+    }
+    return path;
+  }
+
   Map<String, dynamic> _stateJson() {
-    final files = _scan?.files ?? const <ScannedFile>[];
+    final session = _activeSession;
+    final files = session?.scan.files ?? const <ScannedFile>[];
+    final selectedPaths = session?.selectedPaths ?? const <String>{};
     final totalCounts = <FileCategory, int>{for (final c in FileCategory.values) c: 0};
     final totalBytesMap = <FileCategory, int>{for (final c in FileCategory.values) c: 0};
     final selCounts = <FileCategory, int>{for (final c in FileCategory.values) c: 0};
@@ -513,7 +705,7 @@ class DesktopBackupServer {
       totalBytes += f.size;
       totalCounts[f.category] = totalCounts[f.category]! + 1;
       totalBytesMap[f.category] = totalBytesMap[f.category]! + f.size;
-      if (_selectedPaths.contains(f.relativePath)) {
+      if (selectedPaths.contains(f.relativePath)) {
         selectedCount++;
         selectedBytes += f.size;
         selCounts[f.category] = selCounts[f.category]! + 1;
@@ -523,16 +715,26 @@ class DesktopBackupServer {
 
     return {
       'devices': [for (final d in _devices) d.toJson()],
+      'activeSourcePath': _activeSourcePath,
+      'scannedSources': {
+        for (final entry in _sessions.entries)
+          entry.key: {
+            'fileCount': entry.value.scan.files.length,
+            'selectedCount': entry.value.selectedPaths.length,
+            'scanSeq': entry.value.scanSeq,
+          },
+      },
       'scanRunning': _scanRunning,
-      'scanSeq': _scanSeq,
+      'scanTargetPath': _scanTargetPath,
+      'scanSeq': session?.scanSeq ?? 0,
       'scanProgress': {
         'count': _scanProgressCount,
         'bytes': _scanProgressBytes,
         'folder': _scanProgressFolder,
       },
-      'hasScan': _scan != null,
-      'scanCancelled': _scan?.cancelled ?? false,
-      'scanUnreadable': _scan?.unreadable ?? const <String>[],
+      'hasScan': session != null,
+      'scanCancelled': session?.scan.cancelled ?? false,
+      'scanUnreadable': session?.scan.unreadable ?? const <String>[],
       'totalFiles': totalFiles,
       'totalBytes': totalBytes,
       'selectedCount': selectedCount,
@@ -549,17 +751,19 @@ class DesktopBackupServer {
           },
       ],
       'backupRunning': _backupRunning,
-      'backupSeq': _backupSeq,
+      'backupSeq': session?.backupSeq ?? 0,
       'backupProgress': _backupProgress.toJson(),
-      'backupResult': _backupResult?.toJson(),
+      'backupResult': session?.backupResult?.toJson(),
     };
   }
 
   Map<String, dynamic> _selectionTotalsJson() {
+    final session = _activeSession;
+    if (session == null) return {'selectedCount': 0, 'selectedBytes': 0};
     var count = 0;
     var bytes = 0;
-    for (final path in _selectedPaths) {
-      final f = _byRelPath[path];
+    for (final path in session.selectedPaths) {
+      final f = session.byRelPath[path];
       if (f != null) {
         count++;
         bytes += f.size;
@@ -569,7 +773,9 @@ class DesktopBackupServer {
   }
 
   Map<String, dynamic> _foldersJson(FileCategory category) {
-    final files = _scan?.files ?? const <ScannedFile>[];
+    final session = _activeSession;
+    final files = session?.scan.files ?? const <ScannedFile>[];
+    final selectedPaths = session?.selectedPaths ?? const <String>{};
     final totals = <String, int>{};
     final selected = <String, int>{};
     var catTotal = 0;
@@ -578,7 +784,7 @@ class DesktopBackupServer {
       if (f.category != category) continue;
       catTotal++;
       totals[f.folder] = (totals[f.folder] ?? 0) + 1;
-      if (_selectedPaths.contains(f.relativePath)) {
+      if (selectedPaths.contains(f.relativePath)) {
         selected[f.folder] = (selected[f.folder] ?? 0) + 1;
       }
     }
@@ -601,14 +807,29 @@ class DesktopBackupServer {
     FileCategory category,
     String? folder,
     String query,
+    String extFilter,
+    String sort,
+    String selectedFilter,
     int offset,
     int limit,
   ) {
-    final files = _scan?.files ?? const <ScannedFile>[];
+    final session = _activeSession;
+    final files = session?.scan.files ?? const <ScannedFile>[];
+    final selectedPaths = session?.selectedPaths ?? const <String>{};
+    final extCounts = <String, int>{};
     final matched = <ScannedFile>[];
+
     for (final f in files) {
       if (f.category != category) continue;
       if (folder != null && f.folder != folder) continue;
+      final ext = fileExtension(f.name);
+      if (ext.isNotEmpty) {
+        extCounts[ext] = (extCounts[ext] ?? 0) + 1;
+      }
+      if (extFilter.isNotEmpty && ext != extFilter) continue;
+      final isSelected = selectedPaths.contains(f.relativePath);
+      if (selectedFilter == 'yes' && !isSelected) continue;
+      if (selectedFilter == 'no' && isSelected) continue;
       if (query.isNotEmpty &&
           !f.name.toLowerCase().contains(query) &&
           !f.folder.toLowerCase().contains(query)) {
@@ -617,14 +838,35 @@ class DesktopBackupServer {
       matched.add(f);
     }
 
+    switch (sort) {
+      case 'name_desc':
+        matched.sort((a, b) => b.name.toLowerCase().compareTo(a.name.toLowerCase()));
+      case 'date_desc':
+        matched.sort((a, b) => b.modifiedMs.compareTo(a.modifiedMs));
+      case 'date_asc':
+        matched.sort((a, b) => a.modifiedMs.compareTo(b.modifiedMs));
+      case 'size_desc':
+        matched.sort((a, b) => b.size.compareTo(a.size));
+      case 'size_asc':
+        matched.sort((a, b) => a.size.compareTo(b.size));
+      default:
+        matched.sort((a, b) => a.name.toLowerCase().compareTo(b.name.toLowerCase()));
+    }
+
+    final extKeys = extCounts.keys.toList()
+      ..sort((a, b) => extCounts[b]!.compareTo(extCounts[a]!));
+
     final safeOffset = offset.clamp(0, matched.length);
     final end = (safeOffset + limit).clamp(safeOffset, matched.length);
     final slice = matched.sublist(safeOffset, end);
     return {
       'total': matched.length,
       'offset': safeOffset,
+      'extensions': [
+        for (final k in extKeys) {'ext': k, 'count': extCounts[k]},
+      ],
       'files': [
-        for (final f in slice) f.toJson(selected: _selectedPaths.contains(f.relativePath)),
+        for (final f in slice) f.toJson(selected: selectedPaths.contains(f.relativePath)),
       ],
     };
   }
@@ -812,6 +1054,7 @@ class DesktopBackupServer {
       case 'heif':
         return 'image/heic';
       case 'mp4':
+      case 'mp4v':
       case 'm4v':
         return 'video/mp4';
       case 'webm':
@@ -822,9 +1065,19 @@ class DesktopBackupServer {
         return 'video/x-matroska';
       case '3gp':
       case '3gpp':
+      case '3g2':
+      case '3gp2':
         return 'video/3gpp';
+      case 'ogv':
+      case 'ogm':
+        return 'video/ogg';
       case 'avi':
+      case 'divx':
+      case 'xvid':
         return 'video/x-msvideo';
+      case 'flv':
+      case 'f4v':
+        return 'video/x-flv';
       case 'mp3':
         return 'audio/mpeg';
       case 'm4a':

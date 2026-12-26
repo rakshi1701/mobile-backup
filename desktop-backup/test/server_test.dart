@@ -214,4 +214,151 @@ void main() {
     await quitRes.drain<void>();
     await server.done.timeout(const Duration(seconds: 2));
   });
+
+  test('caches multiple connected devices independently and prunes on disconnect', () async {
+    final secondMount = Directory('${gvfs.path}/mtp:host=Android_Galaxy_5678')
+      ..createSync(recursive: true);
+    final secondSrc = Directory('${secondMount.path}/Internal storage')
+      ..createSync(recursive: true);
+    await (File('${secondSrc.path}/DCIM/galaxy.jpg')..createSync(recursive: true))
+        .writeAsString('galaxy');
+
+    final base = Uri.parse('http://127.0.0.1:${server.port}');
+    await _post(base.replace(path: '/api/devices/refresh'), token: server.token);
+
+    // Scan device 1 (Pixel).
+    await _post(
+      base.replace(path: '/api/scan'),
+      token: server.token,
+      body: {'sourcePath': src.path},
+    );
+    Map<String, dynamic> state = {};
+    for (var i = 0; i < 40; i++) {
+      state = await _readJson(await _get(base.replace(path: '/api/state'), token: server.token));
+      if (state['scanRunning'] == false && state['hasScan'] == true) break;
+      await Future<void>.delayed(const Duration(milliseconds: 25));
+    }
+    expect(state['totalFiles'], 5);
+    expect(state['selectedCount'], 4);
+
+    // Switch to unscanned device 2 (Galaxy) -> must not show Pixel's files.
+    final switchTo2 = await _readJson(
+      await _post(
+        base.replace(path: '/api/source/activate'),
+        token: server.token,
+        body: {'sourcePath': secondSrc.path},
+      ),
+    );
+    expect(switchTo2['hasScan'], isFalse);
+    expect(switchTo2['totalFiles'], 0);
+
+    // Scan device 2 (Galaxy).
+    await _post(
+      base.replace(path: '/api/scan'),
+      token: server.token,
+      body: {'sourcePath': secondSrc.path},
+    );
+    for (var i = 0; i < 40; i++) {
+      state = await _readJson(await _get(base.replace(path: '/api/state'), token: server.token));
+      if (state['scanRunning'] == false && state['hasScan'] == true) break;
+      await Future<void>.delayed(const Duration(milliseconds: 25));
+    }
+    expect(state['totalFiles'], 1);
+    expect((state['scannedSources'] as Map).length, 2);
+
+    // Switch back to device 1 (Pixel) -> data & selection preserved without rescan!
+    final backTo1 = await _readJson(
+      await _post(
+        base.replace(path: '/api/source/activate'),
+        token: server.token,
+        body: {'sourcePath': src.path},
+      ),
+    );
+    expect(backTo1['hasScan'], isTrue);
+    expect(backTo1['totalFiles'], 5);
+    expect(backTo1['selectedCount'], 4);
+
+    // Disconnect device 2 and refresh -> only device 2's cache is pruned.
+    await secondMount.delete(recursive: true);
+    await _post(base.replace(path: '/api/devices/refresh'), token: server.token);
+    state = await _readJson(await _get(base.replace(path: '/api/state'), token: server.token));
+    final cachedKeys = (state['scannedSources'] as Map).keys.toList();
+    expect(cachedKeys, [src.path]);
+
+    // Disconnect device 1 via /api/devices/disconnect -> clears its cache cleanly.
+    final discRes = await _post(
+      base.replace(path: '/api/devices/disconnect'),
+      token: server.token,
+      body: {'deviceId': 'mtp:host=Android_Pixel_1234', 'rootPath': src.parent.path},
+    );
+    expect(discRes.statusCode, HttpStatus.ok);
+    final discJson = await _readJson(discRes);
+    expect(discJson['disconnected'], isTrue);
+    expect(discJson['clearedSessions'], 1);
+    expect((discJson['state']['scannedSources'] as Map), isEmpty);
+  });
+
+  test('supports video formats mkv/webm plus sort and format/selection filters', () async {
+    await (File('${src.path}/Movies/big.mkv')..createSync(recursive: true))
+        .writeAsBytes(List.filled(50, 1));
+    await (File('${src.path}/Movies/mid.webm')..createSync(recursive: true))
+        .writeAsBytes(List.filled(20, 2));
+
+    final base = Uri.parse('http://127.0.0.1:${server.port}');
+    await _post(
+      base.replace(path: '/api/scan'),
+      token: server.token,
+      body: {'sourcePath': src.path},
+    );
+    Map<String, dynamic> state = {};
+    for (var i = 0; i < 40; i++) {
+      state = await _readJson(await _get(base.replace(path: '/api/state'), token: server.token));
+      if (state['scanRunning'] == false && state['hasScan'] == true) break;
+      await Future<void>.delayed(const Duration(milliseconds: 25));
+    }
+
+    // All 3 video formats (mp4, mkv, webm) must be found under videos.
+    final sorted = await _readJson(
+      await _get(
+        base.replace(
+          path: '/api/files',
+          queryParameters: {'category': 'videos', 'sort': 'size_desc'},
+        ),
+        token: server.token,
+      ),
+    );
+    final names = [for (final f in sorted['files'] as List) f['name']];
+    expect(names, ['big.mkv', 'mid.webm', 'b.mp4']);
+    final exts = [for (final e in sorted['extensions'] as List) e['ext']];
+    expect(exts, containsAll(['mp4', 'mkv', 'webm']));
+
+    // Format filter works.
+    final onlyWebm = await _readJson(
+      await _get(
+        base.replace(
+          path: '/api/files',
+          queryParameters: {'category': 'videos', 'ext': 'webm'},
+        ),
+        token: server.token,
+      ),
+    );
+    expect([for (final f in onlyWebm['files'] as List) f['name']], ['mid.webm']);
+
+    // Selection filter works.
+    await _post(
+      base.replace(path: '/api/selection'),
+      token: server.token,
+      body: {'action': 'files', 'paths': ['Movies/big.mkv'], 'selected': false},
+    );
+    final unselected = await _readJson(
+      await _get(
+        base.replace(
+          path: '/api/files',
+          queryParameters: {'category': 'videos', 'selected': 'no'},
+        ),
+        token: server.token,
+      ),
+    );
+    expect([for (final f in unselected['files'] as List) f['name']], ['big.mkv']);
+  });
 }

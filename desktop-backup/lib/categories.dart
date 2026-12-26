@@ -26,9 +26,10 @@ const _imageExtensions = <String>{
 };
 
 const _videoExtensions = <String>{
-  'mp4', 'mov', 'mkv', 'avi', '3gp', '3gpp', 'webm',
-  'm4v', 'wmv', 'flv', 'mpg', 'mpeg', 'mts', 'm2ts',
-  'ts', 'vob',
+  'mp4', 'mp4v', 'mov', 'mkv', 'avi', '3gp', '3gpp', '3g2', '3gp2',
+  'webm', 'm4v', 'wmv', 'flv', 'f4v', 'mpg', 'mpeg', 'm2v', 'mts',
+  'm2ts', 'ts', 'vob', 'ogv', 'ogm', 'divx', 'xvid', 'asf', 'rm',
+  'rmvb', 'mxf', 'mod', 'tod', 'dv', 'mpv', 'hevc', 'h264', 'h265',
 };
 
 const _documentExtensions = <String>{
@@ -47,15 +48,23 @@ const _audioExtensions = <String>{
   'wma', 'amr', 'mid', 'midi', 'aiff', 'alac',
 };
 
-/// Returns the [FileCategory] for a filename or path based on its extension.
-FileCategory categorizePath(String path) {
-  final slashIdx = path.lastIndexOf('/');
-  final name = slashIdx >= 0 ? path.substring(slashIdx + 1) : path;
+/// Returns the normalized lowercase extension without leading dot, or `''` if
+/// the path has no extension.
+String fileExtension(String path) {
+  final normalized = path.replaceAll('\\', '/');
+  final slashIdx = normalized.lastIndexOf('/');
+  final name = (slashIdx >= 0 ? normalized.substring(slashIdx + 1) : normalized).trim();
   final dotIdx = name.lastIndexOf('.');
   if (dotIdx <= 0 || dotIdx == name.length - 1) {
-    return FileCategory.other;
+    return '';
   }
-  final ext = name.substring(dotIdx + 1).toLowerCase();
+  return name.substring(dotIdx + 1).toLowerCase();
+}
+
+/// Returns the [FileCategory] for a filename or path based on its extension.
+FileCategory categorizePath(String path) {
+  final ext = fileExtension(path);
+  if (ext.isEmpty) return FileCategory.other;
   if (_imageExtensions.contains(ext)) return FileCategory.images;
   if (_videoExtensions.contains(ext)) return FileCategory.videos;
   if (_documentExtensions.contains(ext)) return FileCategory.documents;

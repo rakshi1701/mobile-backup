@@ -110,20 +110,24 @@ class PosixSourceBackend implements SourceBackend {
     final children = await Directory(path).list(followLinks: false).toList();
     final entries = <SourceEntry>[];
     for (final child in children) {
-      final type = await FileSystemEntity.type(child.path, followLinks: false);
-      if (type == FileSystemEntityType.directory) {
-        entries.add(SourceEntry(name: _basename(child.path), path: child.path, isDir: true));
-      } else if (type == FileSystemEntityType.file) {
-        final stat = await child.stat();
-        entries.add(
-          SourceEntry(
-            name: _basename(child.path),
-            path: child.path,
-            isDir: false,
-            size: stat.size,
-            modifiedMs: stat.modified.millisecondsSinceEpoch,
-          ),
-        );
+      try {
+        final type = await FileSystemEntity.type(child.path, followLinks: false);
+        if (type == FileSystemEntityType.directory) {
+          entries.add(SourceEntry(name: _basename(child.path), path: child.path, isDir: true));
+        } else if (type == FileSystemEntityType.file) {
+          final stat = await child.stat();
+          entries.add(
+            SourceEntry(
+              name: _basename(child.path),
+              path: child.path,
+              isDir: false,
+              size: stat.size,
+              modifiedMs: stat.modified.millisecondsSinceEpoch,
+            ),
+          );
+        }
+      } on FileSystemException {
+        // Skip only the single unreadable entry instead of hiding the rest of the folder.
       }
     }
     return entries;

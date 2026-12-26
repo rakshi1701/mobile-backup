@@ -57,7 +57,32 @@ class PhoneBackupWindow:
         self.webview.connect("decide-policy", self._on_decide_policy)
         self.webview.connect("close", lambda _v: self._request_close())
         self.window.connect("delete-event", self._on_delete_event)
-        self.window.add(self.webview)
+
+        # Native bottom download progress bar for single-file downloads.
+        root_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=0)
+        root_box.pack_start(self.webview, True, True, 0)
+
+        self.download_bar = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=10)
+        self.download_bar.set_margin_start(12)
+        self.download_bar.set_margin_end(12)
+        self.download_bar.set_margin_top(6)
+        self.download_bar.set_margin_bottom(6)
+        self.download_label = Gtk.Label(label="")
+        self.download_label.set_ellipsize(3)  # Pango.EllipsizeMode.END
+        self.download_progress = Gtk.ProgressBar()
+        self.download_progress.set_show_text(True)
+        self.download_cancel_btn = Gtk.Button(label="Cancel")
+        self._active_download = None
+        self.download_cancel_btn.connect("clicked", self._on_cancel_download)
+
+        self.download_bar.pack_start(self.download_label, False, False, 0)
+        self.download_bar.pack_start(self.download_progress, True, True, 0)
+        self.download_bar.pack_start(self.download_cancel_btn, False, False, 0)
+        self.download_bar.set_no_show_all(True)
+        self._hide_timer_id = None
+        root_box.pack_start(self.download_bar, False, False, 0)
+
+        self.window.add(root_box)
 
     def start_backend(self):
         self.proc = subprocess.Popen(
@@ -107,8 +132,46 @@ class PhoneBackupWindow:
                 return True
         return False
 
+    def _on_cancel_download(self, _btn):
+        if self._active_download is not None:
+            self._active_download.cancel()
+
+    def _hide_download_bar(self):
+        self._hide_timer_id = None
+        self.download_bar.hide()
+        return False
+
+    def _schedule_hide_download_bar(self, delay_ms):
+        if self._hide_timer_id is not None:
+            GLib.source_remove(self._hide_timer_id)
+        self._hide_timer_id = GLib.timeout_add(delay_ms, self._hide_download_bar)
+
     def _on_download_started(self, _context, download):
         download.connect("decide-destination", self._on_decide_destination)
+        download.connect("notify::estimated-progress", self._on_download_progress)
+        download.connect("finished", self._on_download_finished)
+        download.connect("failed", self._on_download_failed)
+
+    def _on_download_progress(self, download, _param):
+        pct = max(0.0, min(1.0, download.get_estimated_progress()))
+        self.download_progress.set_fraction(pct)
+        self.download_progress.set_text(f"{int(round(pct * 100))}%")
+
+    def _on_download_finished(self, download):
+        if self._active_download is download:
+            self._active_download = None
+        self.download_progress.set_fraction(1.0)
+        self.download_progress.set_text("Done")
+        self.download_cancel_btn.set_sensitive(False)
+        self._schedule_hide_download_bar(2500)
+
+    def _on_download_failed(self, download, error):
+        if self._active_download is download:
+            self._active_download = None
+        msg = error.message if error is not None else "failed"
+        self.download_label.set_text(f"Download cancelled/failed: {msg}")
+        self.download_cancel_btn.set_sensitive(False)
+        self._schedule_hide_download_bar(3500)
 
     def _on_decide_destination(self, download, suggested_filename):
         dialog = Gtk.FileChooserDialog(
@@ -134,6 +197,16 @@ class PhoneBackupWindow:
 
         if dest_path:
             dest_uri = GLib.filename_to_uri(dest_path, None)
+            if self._hide_timer_id is not None:
+                GLib.source_remove(self._hide_timer_id)
+                self._hide_timer_id = None
+            self._active_download = download
+            self.download_label.set_text(f"Downloading: {os.path.basename(dest_path)}")
+            self.download_progress.set_fraction(0.0)
+            self.download_progress.set_text("0%")
+            self.download_cancel_btn.set_sensitive(True)
+            self.download_bar.set_no_show_all(False)
+            self.download_bar.show_all()
             download.set_destination(dest_uri)
             return True
         download.cancel()

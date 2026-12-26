@@ -169,6 +169,16 @@ Future<BackupResult> runBackup({
   }
 
   final totalBytes = files.fold<int>(0, (sum, f) => sum + f.size);
+  onProgress?.call(
+    BackupProgress(
+      currentFile: 0,
+      totalFiles: files.length,
+      bytesCopied: 0,
+      totalBytes: totalBytes,
+      currentPath: 'Checking destination free space…',
+      phase: 'preparing',
+    ),
+  );
   final checkFree = freeSpaceChecker ?? getAvailableBytes;
   final available = await checkFree(destDir.path);
   if (available != null && available < totalBytes) {
@@ -244,6 +254,16 @@ Future<BackupResult> runBackup({
 
     // Check if destination already exists: skip if identical, conflict if different.
     if (await targetFile.exists()) {
+      onProgress?.call(
+        BackupProgress(
+          currentFile: i + 1,
+          totalFiles: files.length,
+          bytesCopied: bytesCopiedTotal,
+          totalBytes: totalBytes,
+          currentPath: file.relativePath,
+          phase: 'checking',
+        ),
+      );
       try {
         final existingStat = await targetFile.stat();
         final existingHash = await _hashStream(targetFile.openRead());
@@ -256,6 +276,16 @@ Future<BackupResult> runBackup({
             size: file.size,
             modifiedMs: file.modifiedMs,
             sha256: existingHash,
+          );
+          onProgress?.call(
+            BackupProgress(
+              currentFile: i + 1,
+              totalFiles: files.length,
+              bytesCopied: bytesCopiedTotal,
+              totalBytes: totalBytes,
+              currentPath: file.relativePath,
+              phase: 'checking',
+            ),
           );
           continue;
         } else {
@@ -342,6 +372,16 @@ Future<BackupResult> runBackup({
         size: copyHash.bytes,
         modifiedMs: file.modifiedMs,
         sha256: copyHash.sha256,
+      );
+      onProgress?.call(
+        BackupProgress(
+          currentFile: i + 1,
+          totalFiles: files.length,
+          bytesCopied: bytesCopiedTotal,
+          totalBytes: totalBytes,
+          currentPath: file.relativePath,
+          phase: 'copying',
+        ),
       );
     } on FileSystemException catch (e) {
       await _safeDelete(tempFile);
@@ -447,7 +487,7 @@ Future<_CopyHashOutcome?> _copyAndHash({
       sink.add(chunk);
       await raf.writeFrom(chunk);
       written += chunk.length;
-      if (written - lastReport >= 1024 * 1024) {
+      if (written - lastReport >= 256 * 1024) {
         lastReport = written;
         onBytes(written);
       }
