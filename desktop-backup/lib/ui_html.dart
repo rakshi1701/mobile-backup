@@ -587,6 +587,28 @@ const String kDesktopBackupHtml = r'''<!DOCTYPE html>
     font-weight: 600;
     margin-bottom: 8px;
   }
+  .progress-stats {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(130px, 1fr));
+    gap: 8px;
+    margin-top: 10px;
+  }
+  .progress-stat {
+    background: var(--card);
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    padding: 7px 10px;
+  }
+  .progress-stat .label {
+    font-size: 11px;
+    color: var(--muted);
+  }
+  .progress-stat .val {
+    font-size: 14px;
+    font-weight: 700;
+    margin-top: 1px;
+    font-variant-numeric: tabular-nums;
+  }
   .bar-bg { height: 14px; background: var(--card); border: 1px solid var(--border); border-radius: 999px; overflow: hidden; }
   .bar-fill { height: 100%; width: 0%; background: var(--accent); transition: width 0.15s ease; }
   .bar-fill.indeterminate { width: 35%; animation: slide 1.2s infinite ease-in-out; }
@@ -828,6 +850,20 @@ const String kDesktopBackupHtml = r'''<!DOCTYPE html>
         <span id="backupPercentLabel">0%</span>
       </div>
       <div class="bar-bg"><div id="backupBarFill" class="bar-fill"></div></div>
+      <div class="progress-stats">
+        <div class="progress-stat">
+          <div class="label">Copy speed</div>
+          <div id="backupSpeedLabel" class="val">Calculating&hellip;</div>
+        </div>
+        <div class="progress-stat">
+          <div class="label">Time taken</div>
+          <div id="backupElapsedLabel" class="val">0s</div>
+        </div>
+        <div class="progress-stat">
+          <div class="label">Time remaining</div>
+          <div id="backupEtaLabel" class="val">Calculating&hellip;</div>
+        </div>
+      </div>
       <div class="progress-meta">
         <span id="backupProgressPath" class="progress-path">Preparing&hellip;</span>
         <span id="backupProgressCount">0 / 0</span>
@@ -952,6 +988,9 @@ const String kDesktopBackupHtml = r'''<!DOCTYPE html>
   const backupPhaseLabel = $('backupPhaseLabel');
   const backupPercentLabel = $('backupPercentLabel');
   const backupBarFill = $('backupBarFill');
+  const backupSpeedLabel = $('backupSpeedLabel');
+  const backupElapsedLabel = $('backupElapsedLabel');
+  const backupEtaLabel = $('backupEtaLabel');
   const backupProgressPath = $('backupProgressPath');
   const backupProgressCount = $('backupProgressCount');
   const backupResultWrap = $('backupResultWrap');
@@ -965,6 +1004,18 @@ const String kDesktopBackupHtml = r'''<!DOCTYPE html>
     if (b < 1024 * 1024) return (b / 1024).toFixed(1) + ' KB';
     if (b < 1024 * 1024 * 1024) return (b / (1024 * 1024)).toFixed(1) + ' MB';
     return (b / (1024 * 1024 * 1024)).toFixed(2) + ' GB';
+  }
+
+  function fmtDuration(totalSeconds) {
+    if (!isFinite(totalSeconds) || totalSeconds < 0) return 'Calculating…';
+    const secs = Math.floor(totalSeconds);
+    if (secs < 60) return secs + 's';
+    const mins = Math.floor(secs / 60);
+    const remSecs = secs % 60;
+    if (mins < 60) return mins + 'm ' + String(remSecs).padStart(2, '0') + 's';
+    const hrs = Math.floor(mins / 60);
+    const remMins = mins % 60;
+    return hrs + 'h ' + String(remMins).padStart(2, '0') + 'm ' + String(remSecs).padStart(2, '0') + 's';
   }
 
   function showBanner(el, type, text, sub) {
@@ -1215,12 +1266,18 @@ const String kDesktopBackupHtml = r'''<!DOCTYPE html>
       );
     }
 
+    const elapsedSec = (r.elapsedMs || 0) / 1000;
+    const avgSpeed = elapsedSec > 0 && r.totalBytesCopied > 0
+      ? (fmtBytes(r.totalBytesCopied / elapsedSec) + '/s')
+      : '—';
     const metrics = [
       ['Copied', r.copied],
       ['Already backed up', r.skippedAlreadyBackedUp],
       ['Conflicts', (r.conflicts || []).length],
       ['Failed', (r.failed || []).length],
       ['Total processed', fmtBytes(r.totalBytesCopied)],
+      ['Time taken', fmtDuration(elapsedSec)],
+      ['Avg. speed', avgSpeed],
       ['manifest.json', r.manifestWritten ? 'Written' : (r.manifestError ? 'Error' : 'Skipped')],
     ];
     backupStatsGrid.innerHTML = '';
@@ -1755,12 +1812,22 @@ const String kDesktopBackupHtml = r'''<!DOCTYPE html>
       backupBarFill.classList.toggle('indeterminate', showIndeterminate);
       backupBarFill.style.width = showIndeterminate ? '' : (pct + '%');
 
-      const elapsedSec = Math.max(0.5, (Date.now() - (backupStartMs || Date.now())) / 1000);
-      const speedText = bytesCopied > 0 ? (' · ' + fmtBytes(bytesCopied / elapsedSec) + '/s') : '';
+      const elapsedSec = Math.max(0.001, (Date.now() - (backupStartMs || Date.now())) / 1000);
+      const speedBps = elapsedSec >= 0.5 && bytesCopied > 0 ? (bytesCopied / elapsedSec) : 0;
+      const remainingBytes = Math.max(0, totalBytes - bytesCopied);
+      backupSpeedLabel.textContent = speedBps > 0 ? (fmtBytes(speedBps) + '/s') : 'Calculating…';
+      backupElapsedLabel.textContent = fmtDuration(elapsedSec);
+      if (bp.phase === 'manifest') {
+        backupEtaLabel.textContent = 'Almost done';
+      } else if (speedBps > 0) {
+        backupEtaLabel.textContent = fmtDuration(remainingBytes / speedBps);
+      } else {
+        backupEtaLabel.textContent = 'Calculating…';
+      }
       backupProgressPath.textContent = bp.currentPath || 'Preparing…';
       backupProgressCount.textContent =
         (bp.currentFile || 0) + '/' + (bp.totalFiles || 0) +
-        ' files · ' + fmtBytes(bytesCopied) + ' / ' + fmtBytes(totalBytes) + speedText;
+        ' files · ' + fmtBytes(bytesCopied) + ' / ' + fmtBytes(totalBytes);
     } else {
       backupBarFill.classList.remove('indeterminate');
     }

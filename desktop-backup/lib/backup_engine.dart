@@ -59,6 +59,7 @@ class BackupResult {
   final List<String> conflicts;
   final List<String> failed;
   final int totalBytesCopied;
+  final int elapsedMs;
   final bool verified;
   final bool cancelled;
   final bool manifestWritten;
@@ -73,6 +74,7 @@ class BackupResult {
     this.conflicts = const [],
     this.failed = const [],
     this.totalBytesCopied = 0,
+    this.elapsedMs = 0,
     this.verified = false,
     this.cancelled = false,
     this.manifestWritten = false,
@@ -96,6 +98,7 @@ class BackupResult {
     'conflicts': conflicts,
     'failed': failed,
     'totalBytesCopied': totalBytesCopied,
+    'elapsedMs': elapsedMs,
     'verified': verified,
     'cancelled': cancelled,
     'manifestWritten': manifestWritten,
@@ -218,6 +221,7 @@ Future<BackupResult> runBackup({
     }
   }
 
+  final stopwatch = Stopwatch()..start();
   var copied = 0;
   var skipped = 0;
   var bytesCopiedTotal = 0;
@@ -424,6 +428,7 @@ Future<BackupResult> runBackup({
     }
   }
 
+  stopwatch.stop();
   return BackupResult(
     destination: destRoot,
     totalSelected: files.length,
@@ -432,6 +437,7 @@ Future<BackupResult> runBackup({
     conflicts: conflicts,
     failed: failed,
     totalBytesCopied: bytesCopiedTotal,
+    elapsedMs: stopwatch.elapsedMilliseconds,
     verified: verifyAfterCopy,
     cancelled: cancelled,
     manifestWritten: manifestWritten,
